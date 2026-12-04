@@ -115,6 +115,9 @@ v3 0.971.
 (4) harder synthetic changes (shadows, soft edges, scale/perspective) so the gate isn't just
     detecting pasted rectangles.
 
+Note (2026-12-04): `make_stale_reference` now makes harder, soft-edged changes, so re-running the
+pilot will not reproduce these numbers exactly.
+
 Reproduce: `bash scripts/run_pilot.sh` (results in `results/pilot`).
 Synthetic configs: `configs/synthetic_{single,gated,gated_sup,gated_v2,gated_v3}.yaml` with `--seed 0/1`,
 then `scripts/evaluate.py` and `scripts/gate_diagnostics.py`.

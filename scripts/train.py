@@ -8,9 +8,10 @@ import math
 import sys
 from pathlib import Path
 
+import numpy as np
 import torch
 import yaml
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Subset
 from tqdm import tqdm
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -55,6 +56,9 @@ def main():
     train_ds = PairDataset(d["manifest"], d.get("train_split", "train"), crop=d["crop"], train=True,
                            ref_dropout=d.get("ref_dropout", 0.0))
     val_ds = PairDataset(d["manifest"], d.get("val_split", "val"), train=False)
+    n_val = t.get("val_max_items")
+    if n_val and n_val < len(val_ds):  # spread evenly: the first N frames are one stretch of video
+        val_ds = Subset(val_ds, np.linspace(0, len(val_ds) - 1, n_val).round().astype(int).tolist())
     train_dl = DataLoader(train_ds, batch_size=t["batch_size"], shuffle=True, drop_last=True,
                           num_workers=d.get("workers", 2), persistent_workers=d.get("workers", 2) > 0)
     val_dl = DataLoader(val_ds, batch_size=1)
@@ -113,7 +117,7 @@ def main():
         if epoch % t.get("val_every", 1) == 0 or epoch == t["epochs"]:
             model.eval()
             with torch.no_grad():
-                res = evaluate(method, val_dl, device, t.get("val_max_items"))
+                res = evaluate(method, val_dl, device)
             thick = res["bins"].get("thick", {}).get("psnr", float("nan"))
             print(f"epoch {epoch}: PSNR {res['psnr']:.2f}  SSIM {res['ssim']:.3f}  thick PSNR {thick:.2f}")
             log.write(json.dumps({"epoch": epoch, "train": terms, "val": res}) + "\n")

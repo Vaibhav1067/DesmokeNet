@@ -4,13 +4,30 @@ Goal: finish the remaining experiments from [STATUS.md](STATUS.md) without using
 
 ## What has to be trained
 
-| Run | Why | Epochs | Rough GPU time |
-|---|---|---|---|
-| `single_large` (3.4M params), seed 0 | strong single-image baseline | 40 | 2–4 h |
-| `gated_v2` (our method), seeds 0, 1, 2 | main result, mean ± std | 40 each | 8–15 h |
-| test-set evaluation + gate diagnostics | the paper table | – | < 15 min |
+7 runs, 40 epochs each, batch 16, in this order (most important first, so a run cut short by
+the quota still leaves the useful results):
 
-**Total: about 10–20 GPU hours.** The first epoch shows the real speed.
+| # | Run | Why |
+|---|---|---|
+| 1 | `gated_v2` seed 0 | our method |
+| 2 | `single_large` (3.4M params) | strong single-image baseline |
+| 3 | `concat` | ablation: reference without the gate |
+| 4 | `gated` | ablation: gate without change head / gate loss |
+| 5–6 | `gated_v2` seeds 1, 2 | mean ± std over 3 seeds |
+| 7 | `single` (same size as concat) | same-size single-image baseline |
+
+Then test-set evaluation and gate diagnostics (< 15 min).
+**Total: about 12–18 GPU hours.** The first epoch shows the real speed.
+
+Changed before this training (2026-12-04), so it doesn't have to be redone later:
+- **Harder stale references** (`make_stale_reference`): soft-edged rectangles and ellipses, objects
+  at a different scale, soft shadows. Before, the gate could find changes from sharp rectangle edges.
+  Pilot numbers used the old version and are not comparable.
+- **Validation spread evenly** over all val frames (`val_max_items` used to take the first N
+  frames, which are one stretch of video), so `best.pt` is chosen fairly.
+- **Batch 16 instead of 32:** twice the optimizer steps for the same GPU time (training is
+  limited by image loading, not by the batch).
+- **Ablations added** (runs 3, 4, 7) so the paper can show each part matters.
 
 ## Which platform
 

@@ -74,27 +74,45 @@ def make_stale_reference(gt, rng, donor=None, p_local=0.8, max_changes=3):
     """Simulate a clean reference recorded earlier than the GT.
 
     Global changes: per-channel gain (colour temperature), gamma, local illumination field.
-    Local changes: objects moved within the scene or replaced with donor content.
-    Returns the reference and a binary mask of locally changed regions.
+    Local changes: objects moved within the scene or replaced with donor content, as rectangles
+    or ellipses at a different scale, blended in with soft edges (so the gate can't just find
+    sharp borders), sometimes with a soft shadow next to them.
+    Returns the reference and a binary mask of locally changed regions (blend weight > 0.5).
+    Shadows are not in the mask: the content under them is still valid, only darker.
     """
     h, w, _ = gt.shape
     ref = gt.copy()
     mask = np.zeros((h, w), np.float32)
+
+    def soft_shape(y, x, rh, rw):
+        m = np.zeros((h, w), np.float32)
+        if rng.random() < 0.5:
+            m[y:y + rh, x:x + rw] = 1.0
+        else:
+            cv2.ellipse(m, (x + rw // 2, y + rh // 2), (max(rw // 2, 1), max(rh // 2, 1)), 0, 0, 360, 1.0, -1)
+        return cv2.GaussianBlur(m, (0, 0), rng.uniform(0.5, 4.0))
 
     if rng.random() < p_local:
         for _ in range(rng.integers(1, max_changes + 1)):
             rh = int(h * rng.uniform(0.1, 0.3))
             rw = int(w * rng.uniform(0.1, 0.3))
             y, x = rng.integers(0, h - rh + 1), rng.integers(0, w - rw + 1)
+            src = gt  # object moved: content from elsewhere in the same scene
             if donor is not None and rng.random() < 0.5:
-                d = cv2.resize(donor, (w, h), interpolation=cv2.INTER_AREA)
-                sy, sx = rng.integers(0, h - rh + 1), rng.integers(0, w - rw + 1)
-                patch = d[sy:sy + rh, sx:sx + rw]
-            else:  # object moved: content from elsewhere in the same scene
-                sy, sx = rng.integers(0, h - rh + 1), rng.integers(0, w - rw + 1)
-                patch = gt[sy:sy + rh, sx:sx + rw]
-            ref[y:y + rh, x:x + rw] = patch
-            mask[y:y + rh, x:x + rw] = 1.0
+                src = cv2.resize(donor, (w, h), interpolation=cv2.INTER_AREA)
+            s = rng.uniform(0.7, 1.4)  # the object appears at a different size
+            sh, sw = min(max(int(rh * s), 2), h), min(max(int(rw * s), 2), w)
+            sy, sx = rng.integers(0, h - sh + 1), rng.integers(0, w - sw + 1)
+            layer = ref.copy()
+            layer[y:y + rh, x:x + rw] = cv2.resize(src[sy:sy + sh, sx:sx + sw], (rw, rh),
+                                                   interpolation=cv2.INTER_LINEAR)
+            a = soft_shape(y, x, rh, rw)
+            ref = ref * (1 - a[..., None]) + layer * a[..., None]
+            mask = np.maximum(mask, (a > 0.5).astype(np.float32))
+            if rng.random() < 0.4:  # soft shadow beside the object
+                dy, dx = int(rh * rng.uniform(0, 0.4)), int(rw * rng.uniform(-0.3, 0.3))
+                sh_ = soft_shape(min(y + dy, h - rh), int(np.clip(x + dx, 0, w - rw)), rh, rw)
+                ref = ref * (1 - rng.uniform(0.15, 0.5) * cv2.GaussianBlur(sh_, (0, 0), 6.0))[..., None]
 
     gain = np.clip(1 + rng.normal(0, 0.08, 3), 0.7, 1.3).astype(np.float32)
     gamma = rng.uniform(0.75, 1.35)

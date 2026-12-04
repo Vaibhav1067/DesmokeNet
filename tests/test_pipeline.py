@@ -38,6 +38,8 @@ def test_synthesis_ranges():
     assert 0 < t.min() and t.max() <= 1
     ref, mask = make_stale_reference(clean, rng, donor=clean[::-1].copy(), p_local=1.0)
     assert ref.shape == clean.shape and mask.sum() > 0
+    assert ref.dtype == np.float32 and 0 <= ref.min() and ref.max() <= 1
+    assert set(np.unique(mask)) <= {0.0, 1.0}
 
 
 def test_visibility_bins_order():
