@@ -26,6 +26,10 @@ def main():
     ap.add_argument("--epochs", type=int, help="override config")
     ap.add_argument("--seed", type=int, help="override config")
     ap.add_argument("--out-dir", help="override config")
+    ap.add_argument("--manifest", help="override config data.manifest")
+    ap.add_argument("--batch-size", type=int, help="override config")
+    ap.add_argument("--workers", type=int, help="override config")
+    ap.add_argument("--no-resume", action="store_true", help="ignore an existing state.pt")
     args = ap.parse_args()
     cfg = yaml.safe_load(open(args.config))
     if args.epochs:
@@ -34,6 +38,12 @@ def main():
         cfg["train"]["seed"] = args.seed
     if args.out_dir:
         cfg["train"]["out_dir"] = args.out_dir
+    if args.manifest:
+        cfg["data"]["manifest"] = args.manifest
+    if args.batch_size:
+        cfg["train"]["batch_size"] = args.batch_size
+    if args.workers is not None:
+        cfg["data"]["workers"] = args.workers
     d, t = cfg["data"], cfg["train"]
 
     torch.manual_seed(t.get("seed", 0))
@@ -62,8 +72,26 @@ def main():
     def method(smoky, ref):
         return model(smoky, ref if model.mode != "single" else None)
 
-    best, log = -1.0, open(out_dir / "log.jsonl", "a")
-    for epoch in range(1, t["epochs"] + 1):
+    # Resume from the per-epoch state (Colab sessions disconnect). Writes go through a temp file
+    # so an interrupted save never leaves a corrupt state behind.
+    state_path, best, start = out_dir / "state.pt", -1.0, 1
+    if state_path.exists() and not args.no_resume:
+        st = torch.load(state_path, map_location=device, weights_only=False)
+        model.load_state_dict(st["model"])
+        opt.load_state_dict(st["opt"])
+        sched.load_state_dict(st["sched"])
+        scaler.load_state_dict(st["scaler"])
+        best, start = st["best"], st["epoch"] + 1
+        print(f"resumed from epoch {st['epoch']} (best val PSNR {best:.2f})")
+
+    def save_state(epoch):
+        tmp = state_path.with_suffix(".tmp")
+        torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),
+                    "scaler": scaler.state_dict(), "epoch": epoch, "best": best}, tmp)
+        tmp.replace(state_path)
+
+    log = open(out_dir / "log.jsonl", "a")
+    for epoch in range(start, t["epochs"] + 1):
         model.train()
         bar = tqdm(train_dl, desc=f"epoch {epoch}", leave=False)
         for b in bar:
@@ -95,6 +123,8 @@ def main():
             if res["psnr"] > best:
                 best = res["psnr"]
                 torch.save(ckpt, out_dir / "best.pt")
+        save_state(epoch)
+    (out_dir / "done").write_text(f"{best}\n")
     print(f"done. best val PSNR {best:.2f}; checkpoints in {out_dir}")
 
 

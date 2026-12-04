@@ -1,0 +1,23 @@
+# Phase 0 go/no-go pilot on SmokeBench. Build the manifest first (see README).
+# The stale reference is synthesized from the GT during training and evaluation.
+data:
+  manifest: C:/data/smokebench/prepared/manifest.csv   # built by scripts/prepare_pairs.py
+  crop: 128          # SmokeBench trains on 128x128 patches
+  workers: 2
+model:
+  mode: single
+  widths: [64, 128, 192, 320]
+  depth: 3
+loss:
+  w_l1: 1.0
+  w_nll: 0.1
+  w_lpips: 0.1
+train:
+  out_dir: runs/smokebench_single_large
+  epochs: 12
+  batch_size: 16
+  lr: 0.0005
+  amp: true
+  val_every: 4
+  val_max_items: 100
+  seed: 0
