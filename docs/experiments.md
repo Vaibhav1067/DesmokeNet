@@ -122,3 +122,23 @@ Reproduce: `bash scripts/run_pilot.sh` (results in `results/pilot`).
 Synthetic configs: `configs/synthetic_{single,gated,gated_sup,gated_v2,gated_v3}.yaml` with `--seed 0/1`,
 then `scripts/evaluate.py` and `scripts/gate_diagnostics.py`.
 Note: `gated_sup` runs above used the earlier *unbalanced* gate loss; the loss is now balanced.
+
+## 2026-12-05 — Full-length runs on Kaggle, session 1 (partial)
+
+Setup: Kaggle T4, 40 epochs, batch 16, 128 px crops, harder stale references (soft edges,
+scale changes, shadows), validation spread over all 1,000 val frames. Test: 100 SmokeBench test
+pairs with fixed synthetic stale references. Seed 0 only so far; concat was cut off by the 11 h
+limit and resumes in session 2. Data preparation took 72 min of the session (JPEG→PNG
+re-encoding); `prepare_pairs.py` now links the originals instead.
+
+| Method | PSNR | SSIM | Thick | Medium | Thin | Changed | Changed∩thick | AUSE ×100 |
+|---|---|---|---|---|---|---|---|---|
+| identity (smoky input) | 20.39 | 0.811 | 13.07 | 17.15 | 25.63 | 18.82 | 12.37 | – |
+| DCP | 13.90 | 0.725 | 12.90 | 14.44 | 14.45 | 14.31 | 13.07 | 2.90 |
+| paste reference | 21.62 | 0.868 | 20.36 | 20.19 | 20.66 | 11.44 | 11.65 | – |
+| single_large (3.4M) | 23.78 | 0.839 | 16.49 | 21.67 | 28.01 | **22.74** | **16.65** | 0.99 |
+| **v2 (2.2M)** | **29.59** | **0.942** | **23.37** | **27.56** | **31.27** | 21.74 | 15.60 | **0.55** |
+
+**Early read (one seed):** v2 beats a larger single-image model by +5.8 dB overall and +6.9 dB in
+thick smoke, with ~2× better calibrated confidence. In changed regions the single-image model is
+still ~1 dB better, as in the pilot. Wait for 3 seeds and the ablations before claiming anything.
