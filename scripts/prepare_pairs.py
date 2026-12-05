@@ -12,6 +12,7 @@ import argparse
 import csv
 import random
 import re
+import shutil
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -71,6 +72,13 @@ def scene_of(smoky_path, root):
 
 
 def save(src, dst, max_side):
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if not max_side:  # no resize: link the original (re-encoding ~20k images took 72 min on Kaggle)
+        try:
+            dst.symlink_to(src.resolve())
+        except OSError:  # Windows without symlink rights, or dst exists
+            shutil.copyfile(src, dst)
+        return
     img = cv2.imread(str(src), cv2.IMREAD_COLOR)
     if img is None:
         raise ValueError(f"unreadable image {src}")
@@ -78,7 +86,6 @@ def save(src, dst, max_side):
     if max_side and max(h, w) > max_side:
         s = max_side / max(h, w)
         img = cv2.resize(img, (round(w * s), round(h * s)), interpolation=cv2.INTER_AREA)
-    dst.parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(dst), img)
 
 
@@ -133,11 +140,12 @@ def main():
 
     out.mkdir(parents=True, exist_ok=True)
     done_gt, manifest = {}, []
+    ext = ".png" if args.max_side else ""  # linked files keep their own format
     for i, r in enumerate(rows):
-        smoky_rel = Path("smoky") / r["smoky_src"].relative_to(src).with_suffix(".png")
+        smoky_rel = Path("smoky") / r["smoky_src"].relative_to(src).with_suffix(ext or r["smoky_src"].suffix)
         save(r["smoky_src"], out / smoky_rel, args.max_side)
         if r["gt_src"] not in done_gt:
-            gt_rel = Path("gt") / r["gt_src"].relative_to(src).with_suffix(".png")
+            gt_rel = Path("gt") / r["gt_src"].relative_to(src).with_suffix(ext or r["gt_src"].suffix)
             save(r["gt_src"], out / gt_rel, args.max_side)
             done_gt[r["gt_src"]] = gt_rel
         manifest.append({"smoky": smoky_rel.as_posix(), "gt": done_gt[r["gt_src"]].as_posix(), "ref": "",
