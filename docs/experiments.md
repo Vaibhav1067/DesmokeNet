@@ -142,3 +142,22 @@ re-encoding); `prepare_pairs.py` now links the originals instead.
 **Early read (one seed):** v2 beats a larger single-image model by +5.8 dB overall and +6.9 dB in
 thick smoke, with ~2× better calibrated confidence. In changed regions the single-image model is
 still ~1 dB better, as in the pilot. Wait for 3 seeds and the ablations before claiming anything.
+
+## 2026-12-06 — Kaggle session 2
+
+Resume worked (concat continued from epoch 13), and data prep now takes 17 s instead of 72 min.
+Finished: concat, gated (no change head), v2 seed 1. Still to run: v2 seed 2 (partly trained),
+same-size single-image baseline.
+
+| Method | PSNR | SSIM | Thick | Medium | Thin | Changed | Changed∩thick | AUSE ×100 | Gate AUROC |
+|---|---|---|---|---|---|---|---|---|---|
+| single_large (3.4M) | 23.78 | 0.839 | 16.49 | 21.67 | 28.01 | **22.74** | **16.65** | 0.99 | – |
+| concat (0.94M) | 29.03 | 0.939 | 23.23 | 26.73 | 30.66 | 20.82 | 14.59 | 0.56 | – |
+| gated, no change head (1.8M) | 29.10 | 0.940 | 23.20 | 27.19 | 30.71 | 20.51 | 14.62 | 0.59 | 0.621 |
+| v2 seed 0 (2.2M) | **29.59** | **0.942** | **23.37** | **27.56** | **31.27** | 21.74 | 15.60 | **0.55** | **0.992** |
+| v2 seed 1 | 29.27 | 0.940 | 22.83 | 27.50 | 30.77 | 21.40 | 15.44 | **0.55** | **0.992** |
+
+**Early read:** most of the gain comes from using the reference at all (concat is already +5.3 dB
+over single_large). The change head is what makes the gate detect stale regions (AUROC 0.62 →
+0.99, even with the harder soft-edged changes), and it buys ~+1 dB in changed regions and
++0.5 dB overall over concat/gated. Single-image is still best in changed regions (~1 dB).
