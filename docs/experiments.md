@@ -161,3 +161,38 @@ same-size single-image baseline.
 over single_large). The change head is what makes the gate detect stale regions (AUROC 0.62 →
 0.99, even with the harder soft-edged changes), and it buys ~+1 dB in changed regions and
 +0.5 dB overall over concat/gated. Single-image is still best in changed regions (~1 dB).
+
+## 2026-12-07 — Kaggle session 3 (final)
+
+All 7 runs finished (v2 seed 2 resumed from epoch 26, then the same-size single-image baseline).
+Session ran 4.7 h. 100 test pairs, harder synthetic stale references, 40 epochs each.
+
+| Method | PSNR | SSIM | Thick | Medium | Thin | Changed | Changed∩thick | AUSE ×100 | Gate AUROC |
+|---|---|---|---|---|---|---|---|---|---|
+| identity (smoky input) | 20.39 | 0.811 | 13.07 | 17.15 | 25.63 | 18.82 | 12.37 | – | – |
+| DCP | 13.90 | 0.725 | 12.90 | 14.44 | 14.45 | 14.31 | 13.07 | 2.90 | – |
+| paste reference | 21.62 | 0.868 | 20.36 | 20.19 | 20.66 | 11.44 | 11.65 | – | – |
+| single (0.94M) | 23.13 | 0.832 | 16.37 | 21.65 | 27.75 | 22.28 | 16.19 | 1.04 | – |
+| single_large (3.4M) | 23.78 | 0.839 | 16.49 | 21.67 | 28.01 | **22.74** | **16.65** | 0.99 | – |
+| concat (0.94M) | 29.03 | 0.939 | 23.23 | 26.73 | 30.66 | 20.82 | 14.59 | 0.56 | – |
+| gated, no change head (1.8M) | 29.10 | 0.940 | 23.20 | 27.19 | 30.71 | 20.51 | 14.62 | 0.59 | 0.621 |
+| v2 seed 0 (2.2M) | 29.59 | 0.942 | 23.37 | 27.56 | 31.27 | 21.74 | 15.60 | 0.55 | 0.992 |
+| v2 seed 1 | 29.27 | 0.940 | 22.83 | 27.50 | 30.77 | 21.40 | 15.44 | 0.55 | 0.992 |
+| v2 seed 2 | 29.09 | 0.937 | 22.76 | 27.18 | 30.51 | 21.54 | 15.51 | 0.56 | 0.992 |
+| **v2, mean ± std (3 seeds)** | **29.32 ± 0.25** | **0.940 ± 0.003** | **22.99 ± 0.33** | **27.41 ± 0.20** | **30.85 ± 0.39** | 21.56 ± 0.17 | 15.52 ± 0.08 | **0.55 ± 0.01** | **0.992 ± 0.000** |
+
+Std is the sample std (ddof=1). Baselines and ablations are one seed each.
+
+**Findings:**
+- The reference is the main win: v2 is +6.2 dB over the same-size single-image model and +5.5 dB
+  over the 3.6× larger one, and +6.6 dB in thick smoke. Confidence is ~2× better calibrated
+  (AUSE 0.55 vs 1.0).
+- The change head makes the gate work: stale-region AUROC goes from 0.62 to 0.99, the same in all
+  three seeds. Gate means are ~0.08 on changed pixels vs ~0.96 on unchanged ones.
+- It buys about +0.7–1.0 dB in changed regions (and changed∩thick) over concat/gated, more than
+  3× the seed std there. Overall PSNR gain over concat/gated is only +0.2–0.3 dB, about one seed
+  std, so it is not significant on its own. This corrects the "+0.5 dB overall" read from
+  session 2, which used seed 0 alone.
+- Limitation stays: in changed regions the single-image models are still ~0.7–1.2 dB better.
+  The gate finds stale regions, but the fallback inside them is weaker than a dedicated
+  single-image network.
