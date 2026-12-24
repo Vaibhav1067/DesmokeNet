@@ -17,6 +17,7 @@ import os
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cv2
@@ -300,12 +301,18 @@ def desmoke_clip(path, ref, spec, n_ref, max_frames, max_w):
             frames = itertools.chain(first, frames)
 
         todo = min(total, int(max_frames)) if total > 0 else int(max_frames)
-        folder, done, spent = tempfile.mkdtemp(dir=OUT_DIR.name), 0, 0.0
-        for smoky in frames:
-            res, ms = infer(method, smoky, ref)
-            write_views(method, smoky, res, folder, fps, writers, paths)
-            done, spent = done + 1, spent + ms
-            yield done, max(todo, done)
+        folder, done, spent, writing = tempfile.mkdtemp(dir=OUT_DIR.name), 0, 0.0, None
+        with ThreadPoolExecutor(1) as pool:  # draw and encode while the GPU runs the next frame
+            for smoky in frames:
+                res, ms = infer(method, smoky, ref)
+                if writing is not None:
+                    writing.result()
+                writing = pool.submit(write_views, method, smoky, res, folder, fps, writers,
+                                      paths)
+                done, spent = done + 1, spent + ms
+                yield done, max(todo, done)
+            if writing is not None:
+                writing.result()
         if not done:
             raise gr.Error("This video has no readable frames.")
     finally:  # also runs when the user cancels
