@@ -524,4 +524,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     build_ui(args.all_runs).launch(
         server_name="127.0.0.1", theme=make_theme(), footer_links=[],
-        allowed_paths=[str(CASES_DIR)])
+        css_paths=Path(__file__).with_name("style.css"), allowed_paths=[str(CASES_DIR)])
