@@ -39,6 +39,15 @@ button[role="tab"].selected { color: var(--body-text-color) !important; font-wei
 /* Gradio caps the slider images at 500px, which crops them in a shorter viewer */
 .viewer img, .viewer video { height: 100%; max-height: 100% !important; }
 
+.views .wrap { gap: 4px; }
+.views label { background: none; border-color: transparent; padding: 6px 12px; cursor: pointer;
+  color: var(--body-text-color-subdued); }
+.views label:hover { color: var(--body-text-color); }
+.views label.selected { background: var(--body-text-color); color: var(--body-background-fill); }
+.views label:focus-within:has(:focus-visible) { outline: 2px solid #ededed; outline-offset: 2px; }
+.views input { position: absolute; opacity: 0; }
+.views label > span { margin: 0; }
+
 .under { justify-content: space-between; align-items: baseline; }
 .under > * { flex: 1 1 0 !important; min-width: 0 !important; }
 .under > :last-child { flex: 0 0 auto !important; width: auto !important; }
@@ -54,3 +63,15 @@ button[role="tab"].selected { color: var(--body-text-color) !important; font-wei
   vertical-align: -1px; }
 .key.amber { background: rgb(245, 166, 35); }
 .key.pink { background: rgb(230, 70, 140); }
+progress { appearance: none; width: 200px; height: 4px; margin-right: 12px; border: 0;
+  border-radius: 2px; overflow: hidden; vertical-align: 3px; background: var(--border-color-primary); }
+progress::-webkit-progress-bar { background: var(--border-color-primary); }
+progress::-webkit-progress-value { background: var(--body-text-color); }
+progress::-moz-progress-bar { background: var(--body-text-color); }
+
+@media (max-width: 800px) {
+  .inputs { flex: 1 1 100% !important; }
+  .under { flex-direction: column; gap: 8px; }
+  .facts { justify-content: flex-start; }
+  .cases .grid-container { grid-template-columns: repeat(4, 1fr) !important; }
+}
