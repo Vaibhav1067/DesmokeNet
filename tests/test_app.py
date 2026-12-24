@@ -67,6 +67,14 @@ def test_unsure_marks_only_touch_uncertain_pixels(fake):
     assert (unsure[:20] != 100).any(-1).all() and (unsure[20:] == 100).all()
 
 
+def test_changed_marks_only_touch_rejected_areas(fake):
+    grey = np.full((40, 60, 3), 100, np.uint8)
+    method = app.get_method("fake")
+    views = app.make_views(method, app.infer(method, grey, grey)[0])
+    changed = views[app.CHANGED]
+    assert (changed[:, :28] != 100).any(-1).all() and (changed[:, 32:] == 100).all()
+
+
 def test_dcp_shows_no_uncertainty_it_does_not_have():
     method = app.get_method("dcp")
     img = np.random.default_rng(0).integers(0, 255, (48, 64, 3), np.uint8)

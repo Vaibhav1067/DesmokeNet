@@ -3,7 +3,7 @@
     python app/app.py              then open http://127.0.0.1:7860
     python app/app.py --all-runs   also list every training run in the model menu
 
-Image tab: smoky frame (+ optional clean reference) -> restored frame, unsure areas, gate map.
+Image tab: smoky frame (+ optional clean reference) -> restored frame, unsure areas, changed areas.
 Video tab: CCTV clip -> side-by-side video [smoky | restored | unsure areas]. If no reference is
 uploaded, the median of the first N frames is used, so the clip should start before the smoke.
 
@@ -66,12 +66,6 @@ def get_method(spec):
     return _methods[spec]
 
 
-def heatmap(map01, h, w):
-    u8 = (np.clip(map01, 0, 1) * 255).astype(np.uint8)
-    u8 = cv2.resize(u8, (w, h), interpolation=cv2.INTER_NEAREST)
-    return cv2.cvtColor(cv2.applyColorMap(u8, cv2.COLORMAP_VIRIDIS), cv2.COLOR_BGR2RGB)
-
-
 def infer(method, smoky, ref):
     """Run one frame; returns the raw method output and the model time in ms."""
     h, w = smoky.shape[:2]
@@ -88,10 +82,10 @@ def infer(method, smoky, ref):
     return res, 1000 * (time.perf_counter() - t0)
 
 
-AMBER = (245, 166, 35)
+AMBER, PINK = (245, 166, 35), (230, 70, 140)
 ERR_LOW, ERR_HIGH = 8, 30  # expected error, in 0-255 levels, where the amber starts and peaks
 
-RESTORED, UNSURE = "Restored", "Unsure areas"
+RESTORED, UNSURE, CHANGED = "Restored", "Unsure areas", "Changed areas"
 
 
 def tint(img, alpha, color):
@@ -104,23 +98,29 @@ def mark_unsure(img, log_b):
     return tint(img, 0.8 * np.clip((err - ERR_LOW) / (ERR_HIGH - ERR_LOW), 0, 1), AMBER)
 
 
+def mark_changed(img, gate):
+    rejected = (gate[0, 0].float().cpu().numpy() < 0.5).astype(np.uint8)
+    out = np.ascontiguousarray(tint(img, 0.35 * rejected, PINK))
+    edges, _ = cv2.findContours(rejected, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    cv2.drawContours(out, edges, -1, PINK, max(1, img.shape[1] // 320))
+    return out
+
+
 def make_views(method, res):
     out = to_u8(res["out"])
     views = {RESTORED: out}
     # DCP has no learned uncertainty, only a haze estimate, so it gets no "unsure" view.
     if res["log_b"] is not None and method.name != "dcp":
         views[UNSURE] = mark_unsure(out, res["log_b"])
+    if res["gate"] is not None:
+        views[CHANGED] = mark_changed(out, res["gate"])
     return views
 
 
 def run_frame(method, smoky_u8, ref_u8):
-    h, w = smoky_u8.shape[:2]
     res, ms = infer(method, smoky_u8, ref_u8)
     views = make_views(method, res)
-    gate = None
-    if res["gate"] is not None:
-        gate = heatmap(res["gate"][0, 0].float().cpu().numpy(), h, w)
-    return views[RESTORED], views.get(UNSURE), gate, ms
+    return views[RESTORED], views.get(UNSURE), views.get(CHANGED), ms
 
 
 def limit_width(img, max_w):
@@ -191,7 +191,8 @@ def build_ui(all_runs=False):
     choices = model_choices(all_runs)
     with gr.Blocks(title="RefDesmoke") as ui:
         gr.Markdown("# RefDesmoke\nReference-guided, uncertainty-aware smoke removal for fixed cameras. "
-                    "Amber marks pixels the model expects to get wrong.")
+                    "Amber marks pixels the model expects to get wrong; pink marks areas that "
+                    "changed since the reference.")
         with gr.Row():
             method = gr.Dropdown(choices, value=default_model(choices), label="Method")
             refresh = gr.Button("Refresh models", scale=0)
@@ -206,7 +207,7 @@ def build_ui(all_runs=False):
             with gr.Row():
                 out = gr.Image(label="Restored")
                 conf = gr.Image(label=UNSURE)
-                gate = gr.Image(label="Reference validity gate (gated model only)")
+                gate = gr.Image(label=CHANGED)
             info = gr.Markdown()
             go.click(image_tab, [smoky, ref, method, max_w], [out, conf, gate, info])
 
