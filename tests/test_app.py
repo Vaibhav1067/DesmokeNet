@@ -104,3 +104,10 @@ def test_missing_inputs_are_reported_on_the_field(fake):
     assert valid(img, img) == [True] * 5
     assert valid(img, None) == [True, False, True, True, True]
     assert valid(None, img) == [False, True, True, True, True]
+
+
+def test_model_change_never_leaves_a_stale_result(fake):
+    img = np.zeros((8, 8, 3), np.uint8)
+    old = {"smoky": img, "views": {app.RESTORED: img}, "facts": []}
+    assert app.rerun_image(old, img, None, "fake", 640, app.RESTORED)[0] is None
+    assert app.rerun_image(old, img, img, "fake", 640, app.RESTORED)[0] is not old

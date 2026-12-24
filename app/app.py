@@ -219,6 +219,15 @@ def check_image(smoky, ref, spec, max_w, view):
             ok, ok, ok]
 
 
+def rerun_image(result, smoky, ref, spec, max_w, view):
+    """After a model change: refresh a result that is on screen, never leave a stale one."""
+    if result is None:
+        return [gr.skip()] * 7
+    if smoky is None or (ref is None and get_method(spec).needs_ref):
+        return show_result(None, view)
+    return run_image(smoky, ref, spec, max_w, view)
+
+
 def switch_view(result, view):
     if result is None or view not in result["views"]:
         return gr.skip(), gr.skip()
@@ -284,6 +293,7 @@ def video_tab(video, ref, spec, n_ref, max_frames, max_w, progress=gr.Progress()
 def build_ui(all_runs=False):
     choices = model_choices(all_runs)
     start = default_model(choices)
+    start_needs_ref = get_method(start).needs_ref
 
     with gr.Blocks(title="RefDesmoke", fill_width=True, delete_cache=(3600, 86400)) as ui:
         with gr.Row(elem_id="top"):
@@ -300,7 +310,7 @@ def build_ui(all_runs=False):
                 ref = gr.Image(label="Clean reference, same camera", height=190,
                                sources=["upload"], buttons=[],
                                placeholder="Drop an image or click to choose",
-                               elem_classes="field")
+                               elem_classes="field", visible=start_needs_ref)
                 go = gr.Button("Remove smoke", variant="primary")
                 with gr.Accordion("Settings", open=False):
                     max_w = gr.Slider(256, 1280, value=1280, step=32, label="Processing width (px)",
@@ -353,6 +363,13 @@ def build_ui(all_runs=False):
         if CASES:
             gallery.select(pick_case, None, [smoky, ref], show_progress="hidden").success(
                 run_image, image_in, image_out, show_progress_on=slider)
+
+        # Only show the reference input when the chosen model uses one.
+        def on_model(spec):
+            return gr.update(visible=get_method(spec).needs_ref)
+
+        model.change(on_model, model, ref, show_progress="hidden").success(
+            rerun_image, [result, *image_in], image_out, show_progress_on=slider)
     return ui
 
 
