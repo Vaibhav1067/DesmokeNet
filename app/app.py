@@ -348,8 +348,11 @@ def run_video(path, ref, spec, n_ref, max_frames, max_w):
     """Updates for [result, player, view, caption, facts, auto_ref, run button, cancel button]."""
     skip, running = gr.skip(), (gr.update(visible=False), gr.update(visible=True))
     yield skip, skip, skip, skip, facts("Starting"), skip, *running
+    shown = 0.0
     for step in desmoke_clip(path, ref, spec, n_ref, max_frames, max_w):
-        if isinstance(step, tuple):
+        # A page update costs about as much as a frame, so send a few per second at most.
+        if isinstance(step, tuple) and time.perf_counter() - shown > 0.3:
+            shown = time.perf_counter()
             done, todo = step
             bar = f'<progress value="{done}" max="{todo}"></progress>Frame {done} of {todo}'
             yield skip, skip, skip, skip, facts(bar), skip, skip, skip
