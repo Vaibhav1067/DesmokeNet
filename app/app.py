@@ -3,8 +3,8 @@
     python app/app.py              then open http://127.0.0.1:7860
     python app/app.py --all-runs   also list every training run in the model menu
 
-Image tab: smoky frame (+ optional clean reference) -> restored frame, confidence, gate map.
-Video tab: CCTV clip -> side-by-side video [smoky | restored | confidence]. If no reference is
+Image tab: smoky frame (+ optional clean reference) -> restored frame, unsure areas, gate map.
+Video tab: CCTV clip -> side-by-side video [smoky | restored | unsure areas]. If no reference is
 uploaded, the median of the first N frames is used, so the clip should start before the smoke.
 
 Final checkpoints are read from C:/data/kaggle_ckpts (override with REFDESMOKE_CKPTS), training
@@ -24,7 +24,7 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from refdesmoke.infer import confidence_from_log_b, load_method, to_batch, to_u8  # noqa: E402
+from refdesmoke.infer import load_method, to_batch, to_u8  # noqa: E402
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 CKPT_DIRS = (Path(os.environ.get("REFDESMOKE_CKPTS", "C:/data/kaggle_ckpts")), ROOT / "runs")
@@ -88,16 +88,39 @@ def infer(method, smoky, ref):
     return res, 1000 * (time.perf_counter() - t0)
 
 
+AMBER = (245, 166, 35)
+ERR_LOW, ERR_HIGH = 8, 30  # expected error, in 0-255 levels, where the amber starts and peaks
+
+RESTORED, UNSURE = "Restored", "Unsure areas"
+
+
+def tint(img, alpha, color):
+    alpha = alpha[..., None]
+    return (img * (1 - alpha) + np.array(color) * alpha).astype(np.uint8)
+
+
+def mark_unsure(img, log_b):
+    err = 255 * np.exp(log_b[0, 0].float().cpu().numpy())
+    return tint(img, 0.8 * np.clip((err - ERR_LOW) / (ERR_HIGH - ERR_LOW), 0, 1), AMBER)
+
+
+def make_views(method, res):
+    out = to_u8(res["out"])
+    views = {RESTORED: out}
+    # DCP has no learned uncertainty, only a haze estimate, so it gets no "unsure" view.
+    if res["log_b"] is not None and method.name != "dcp":
+        views[UNSURE] = mark_unsure(out, res["log_b"])
+    return views
+
+
 def run_frame(method, smoky_u8, ref_u8):
     h, w = smoky_u8.shape[:2]
     res, ms = infer(method, smoky_u8, ref_u8)
-    out = to_u8(res["out"])
-    conf = gate = None
-    if res["log_b"] is not None:
-        conf = heatmap(confidence_from_log_b(res["log_b"])[0, 0].cpu().numpy(), h, w)
+    views = make_views(method, res)
+    gate = None
     if res["gate"] is not None:
         gate = heatmap(res["gate"][0, 0].float().cpu().numpy(), h, w)
-    return out, conf, gate, ms
+    return views[RESTORED], views.get(UNSURE), gate, ms
 
 
 def limit_width(img, max_w):
@@ -168,7 +191,7 @@ def build_ui(all_runs=False):
     choices = model_choices(all_runs)
     with gr.Blocks(title="RefDesmoke") as ui:
         gr.Markdown("# RefDesmoke\nReference-guided, uncertainty-aware smoke removal for fixed cameras. "
-                    "Confidence: bright = trust the pixel, dark = the model is unsure (likely hallucination).")
+                    "Amber marks pixels the model expects to get wrong.")
         with gr.Row():
             method = gr.Dropdown(choices, value=default_model(choices), label="Method")
             refresh = gr.Button("Refresh models", scale=0)
@@ -182,7 +205,7 @@ def build_ui(all_runs=False):
             go = gr.Button("Desmoke", variant="primary")
             with gr.Row():
                 out = gr.Image(label="Restored")
-                conf = gr.Image(label="Confidence")
+                conf = gr.Image(label=UNSURE)
                 gate = gr.Image(label="Reference validity gate (gated model only)")
             info = gr.Markdown()
             go.click(image_tab, [smoky, ref, method, max_w], [out, conf, gate, info])
@@ -195,7 +218,7 @@ def build_ui(all_runs=False):
                 n_ref = gr.Number(value=15, precision=0, label="Frames for auto reference")
                 max_frames = gr.Number(value=300, precision=0, label="Max frames")
             vgo = gr.Button("Desmoke video", variant="primary")
-            vout = gr.Video(label="Smoky | Restored | Confidence")
+            vout = gr.Video(label="Smoky | Restored | Unsure areas")
             vfile = gr.File(label="Download")
             used_ref = gr.Image(label="Reference used")
             vinfo = gr.Markdown()

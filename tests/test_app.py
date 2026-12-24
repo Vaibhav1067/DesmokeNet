@@ -57,3 +57,17 @@ def test_reference_is_scaled_to_the_frame(fake):
     res, ms = app.infer(app.get_method("fake"), np.zeros((40, 60, 3), np.uint8),
                         np.full((20, 30, 3), 255, np.uint8))
     assert res["out"].shape == (1, 3, 40, 60) and res["out"].min() == 1 and ms >= 0
+
+
+def test_unsure_marks_only_touch_uncertain_pixels(fake):
+    grey = np.full((40, 60, 3), 100, np.uint8)
+    method = app.get_method("fake")
+    views = app.make_views(method, app.infer(method, grey, grey)[0])
+    unsure = views[app.UNSURE]
+    assert (unsure[:20] != 100).any(-1).all() and (unsure[20:] == 100).all()
+
+
+def test_dcp_shows_no_uncertainty_it_does_not_have():
+    method = app.get_method("dcp")
+    img = np.random.default_rng(0).integers(0, 255, (48, 64, 3), np.uint8)
+    assert list(app.make_views(method, app.infer(method, img, None)[0])) == [app.RESTORED]
