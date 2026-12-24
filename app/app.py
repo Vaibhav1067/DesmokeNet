@@ -5,8 +5,8 @@
 
 Image tab: smoky frame + clean reference -> before/after slider, with the areas the model is
 unsure about or where the reference is out of date marked on the result.
-Video tab: CCTV clip -> side-by-side video. If no reference is uploaded, the median of the first
-frames is used, so the clip should start before the smoke.
+Video tab: CCTV clip -> the same views as video. Without a reference image, the median of the
+first frames is used, so the clip should start before the smoke.
 
 Final checkpoints are read from C:/data/kaggle_ckpts (override with REFDESMOKE_CKPTS), training
 runs from runs/.
@@ -320,14 +320,48 @@ def desmoke_clip(path, ref, spec, n_ref, max_frames, max_w):
                      f"{spent / done:.0f} ms per frame"]}
 
 
-def video_tab(video, ref, spec, n_ref, max_frames, max_w, progress=gr.Progress()):
-    if video is None:
-        raise gr.Error("Upload a video.")
-    for step in desmoke_clip(video, ref, spec, n_ref, max_frames, max_w):
+def preview_clip(path):
+    """Updates for [clip, result, empty, panel, player, view, caption, facts, auto_ref]."""
+    hidden = gr.update(visible=False)
+    if path is None:
+        return None, None, gr.update(visible=True), hidden, None, hidden, "", "", hidden
+    opened = open_clip(path)
+    if opened is None:
+        gr.Warning("Could not read this video. Try an MP4 file.")
+        return None, None, gr.update(visible=True), hidden, None, hidden, "", "", hidden
+    cap, total, fps = opened
+    w, h = (int(cap.get(p)) for p in (cv2.CAP_PROP_FRAME_WIDTH, cv2.CAP_PROP_FRAME_HEIGHT))
+    cap.release()
+    return (path, None, hidden, gr.update(visible=True), path, hidden,
+            '<p class="caption">Your clip, before processing.</p>',
+            facts(f"{total} frames", f"{w} × {h}", f"{fps:.0f} fps"), hidden)
+
+
+def run_video(path, ref, spec, n_ref, max_frames, max_w):
+    """Updates for [result, player, view, caption, facts, auto_ref]."""
+    skip = gr.skip()
+    yield skip, skip, skip, skip, facts("Starting"), skip
+    for step in desmoke_clip(path, ref, spec, n_ref, max_frames, max_w):
         if isinstance(step, tuple):
-            progress(step, desc="Removing smoke")
-    path = step["views"][SIDE_BY_SIDE]
-    return path, path, step["auto_ref"] if ref is None else ref, ", ".join(step["facts"])
+            done, todo = step
+            bar = f'<progress value="{done}" max="{todo}"></progress>Frame {done} of {todo}'
+            yield skip, skip, skip, skip, facts(bar), skip
+    names = list(step["views"])
+    auto_ref = step["auto_ref"]
+    yield (step, step["views"][SIDE_BY_SIDE],
+           gr.update(choices=names, value=SIDE_BY_SIDE, visible=True), caption(SIDE_BY_SIDE),
+           facts(*step["facts"]), gr.update(value=auto_ref, visible=auto_ref is not None))
+
+
+def check_video(path, *rest):
+    return [gr.validate(path is not None, "Add a clip first."),
+            *(gr.validate(True, "") for _ in rest)]
+
+
+def switch_video(result, view):
+    if result is None or view not in result["views"]:
+        return gr.skip(), gr.skip()
+    return result["views"][view], caption(view).replace("Drag the handle: s", "S")
 
 
 # ---------------------------------------------------------------- interface
@@ -380,21 +414,38 @@ def build_ui(all_runs=False):
                         allow_preview=False, buttons=[], interactive=False, object_fit="cover",
                         elem_classes="cases")
 
-        with gr.Tab("Video"):
-            with gr.Row():
-                video = gr.Video(label="CCTV clip (should start before the smoke)")
-                vref = gr.Image(label="Optional clean reference", type="numpy")
-            with gr.Row():
-                vmax_w = gr.Slider(256, 1280, value=640, step=32, label="Processing width (px)")
-                n_ref = gr.Number(value=15, precision=0, label="Frames for auto reference")
-                max_frames = gr.Number(value=300, precision=0, label="Max frames")
-            vgo = gr.Button("Desmoke video", variant="primary")
-            vout = gr.Video(label="Smoky | Restored")
-            vfile = gr.File(label="Download")
-            used_ref = gr.Image(label="Reference used")
-            vinfo = gr.Markdown()
-            vgo.click(video_tab, [video, vref, model, n_ref, max_frames, vmax_w],
-                      [vout, vfile, used_ref, vinfo])
+        with gr.Tab("Video"), gr.Row(elem_classes="work"):
+            with gr.Column(scale=0, min_width=300, elem_classes="inputs"):
+                clip = gr.File(label="CCTV clip", file_types=["video"], height=120,
+                               elem_classes=["field", "clip"])
+                vref = gr.Image(label="Clean reference (optional)", height=190, buttons=[],
+                                sources=["upload"], visible=start_needs_ref,
+                                placeholder="Without one, the first frames are used, so the clip "
+                                            "should start before the smoke",
+                                elem_classes="field")
+                vgo = gr.Button("Remove smoke", variant="primary")
+                with gr.Accordion("Settings", open=False):
+                    vmax_w = gr.Slider(256, 1280, value=640, step=32, label="Processing width (px)",
+                                       info="Wider frames are scaled down. Lower is faster.")
+                    max_frames = gr.Number(300, precision=0, minimum=1, label="Frames to process")
+                    n_ref = gr.Number(15, precision=0, minimum=1,
+                                      label="Frames used to build a reference")
+                auto_ref = gr.Image(label="Reference built from the clip", height=190, buttons=[],
+                                    interactive=False, visible=False, elem_classes="field")
+            with gr.Column(elem_classes="stage"):
+                vresult = gr.State()
+                vempty = gr.HTML('<div class="empty"><p>Your result will appear here.</p>'
+                                 "<p>Add a clip from a fixed camera.</p></div>", padding=False)
+                with gr.Column(visible=False) as vpanel:
+                    vview = gr.Radio([SIDE_BY_SIDE], value=SIDE_BY_SIDE, show_label=False,
+                                     label="View", container=False, visible=False,
+                                     elem_classes="views")
+                    player = gr.Video(show_label=False, label="Result", interactive=False,
+                                      autoplay=True, loop=True, buttons=["download"],
+                                      elem_classes="viewer")
+                    with gr.Row(elem_classes="under"):
+                        vnote = gr.HTML(padding=False)
+                        vinfo = gr.HTML(padding=False)
 
         # Image events
         image_in = [smoky, ref, model, max_w, view]
@@ -407,11 +458,20 @@ def build_ui(all_runs=False):
             gallery.select(pick_case, None, [smoky, ref], show_progress="hidden").success(
                 run_image, image_in, image_out, show_progress_on=slider)
 
-        # Only show the reference input when the chosen model uses one.
-        def on_model(spec):
-            return gr.update(visible=get_method(spec).needs_ref)
+        # Video events
+        video_out = [vresult, player, vview, vnote, vinfo, auto_ref]
+        preview_out = [clip, vresult, vempty, vpanel, player, vview, vnote, vinfo, auto_ref]
+        gr.on([clip.upload, clip.clear], preview_clip, clip, preview_out, show_progress="hidden")
+        vgo.click(run_video, [clip, vref, model, n_ref, max_frames, vmax_w], video_out,
+                  validator=check_video, show_progress="hidden")
+        vview.input(switch_video, [vresult, vview], [player, vnote], show_progress="hidden")
 
-        model.change(on_model, model, ref, show_progress="hidden").success(
+        # Only show the reference inputs when the chosen model uses one.
+        def on_model(spec):
+            update = gr.update(visible=get_method(spec).needs_ref)
+            return update, update
+
+        model.change(on_model, model, [ref, vref], show_progress="hidden").success(
             rerun_image, [result, *image_in], image_out, show_progress_on=slider)
     return ui
 
