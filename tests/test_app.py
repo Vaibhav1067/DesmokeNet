@@ -30,6 +30,16 @@ def fake(monkeypatch):
     monkeypatch.setitem(app._methods, "fake", FakeMethod())
 
 
+@pytest.fixture
+def clip(tmp_path):
+    path = str(tmp_path / "clip.mp4")
+    writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), 10, (64, 48))
+    for i in range(12):
+        writer.write(np.full((48, 64, 3), 60 if i < 5 else 200, np.uint8))
+    writer.release()
+    return path
+
+
 def make_run(folder, name):
     (folder / name).mkdir(parents=True)
     (folder / name / "best.pt").touch()
@@ -111,3 +121,21 @@ def test_model_change_never_leaves_a_stale_result(fake):
     old = {"smoky": img, "views": {app.RESTORED: img}, "facts": []}
     assert app.rerun_image(old, img, None, "fake", 640, app.RESTORED)[0] is None
     assert app.rerun_image(old, img, img, "fake", 640, app.RESTORED)[0] is not old
+
+
+def test_clip_builds_its_own_reference_and_writes_every_view(fake, clip):
+    *steps, last = app.desmoke_clip(clip, None, "fake", 5, 10, 640)
+    assert steps == [(i, 10) for i in range(1, 11)]
+    assert abs(int(last["auto_ref"].mean()) - 60) < 8  # the smoke-free frames, not the smoky ones
+    assert last["facts"][:2] == ["fake", "First 10 of 12 frames"]
+    assert list(last["views"]) == [app.SIDE_BY_SIDE, app.RESTORED, app.UNSURE, app.CHANGED]
+    for name, path in last["views"].items():
+        cap = cv2.VideoCapture(path)
+        assert cap.get(cv2.CAP_PROP_FRAME_COUNT) == 10
+        assert cap.get(cv2.CAP_PROP_FRAME_WIDTH) == (128 if name == app.SIDE_BY_SIDE else 64)
+
+
+def test_unreadable_clip_is_rejected(tmp_path):
+    bad = tmp_path / "bad.mp4"
+    bad.write_bytes(b"not a video")
+    assert app.open_clip(str(bad)) is None

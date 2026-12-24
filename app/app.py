@@ -12,6 +12,7 @@ Final checkpoints are read from C:/data/kaggle_ckpts (override with REFDESMOKE_C
 runs from runs/.
 """
 import argparse
+import itertools
 import os
 import sys
 import tempfile
@@ -78,8 +79,10 @@ AMBER, PINK = (245, 166, 35), (230, 70, 140)
 ERR_LOW, ERR_HIGH = 8, 30  # expected error, in 0-255 levels, where the amber starts and peaks
 
 RESTORED, UNSURE, CHANGED, TRUTH = "Restored", "Unsure areas", "Changed areas", "Ground truth"
+SIDE_BY_SIDE = "Side by side"
 CAPTIONS = {
     RESTORED: "Drag the handle: smoky input on the left, smoke removed on the right.",
+    SIDE_BY_SIDE: "Smoky input on the left, smoke removed on the right.",
     UNSURE: '<i class="key amber"></i>Amber marks pixels the model expects to get wrong. '
             "Stronger means less certain.",
     CHANGED: '<i class="key pink"></i>Pink marks areas that changed since the reference, '
@@ -242,49 +245,89 @@ def pick_case(event: gr.SelectData):
 # ---------------------------------------------------------------- video tab
 
 
-def open_writer(w, h, fps):
-    tmp = Path(tempfile.mkdtemp(dir=OUT_DIR.name))
-    for name, fourcc in (("out.webm", "VP80"), ("out.mp4", "avc1"), ("out.mp4", "mp4v")):
-        wr = cv2.VideoWriter(str(tmp / name), cv2.VideoWriter_fourcc(*fourcc), fps, (w, h))
-        if wr.isOpened():
-            return wr, str(tmp / name)
-    raise gr.Error("OpenCV could not open a video writer on this machine.")
+def open_clip(path):
+    """(capture, frame count, fps) or None if OpenCV cannot read it."""
+    cap = cv2.VideoCapture(path)
+    if not cap.isOpened() or cap.get(cv2.CAP_PROP_FRAME_WIDTH) < 1:
+        cap.release()
+        return None
+    return cap, int(cap.get(cv2.CAP_PROP_FRAME_COUNT)), cap.get(cv2.CAP_PROP_FPS) or 25
+
+
+def read_frames(cap, limit, max_w):
+    for _ in range(limit):
+        ok, frame = cap.read()
+        if not ok:
+            return
+        yield limit_width(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB), max_w)
+
+
+def open_writer(folder, name, w, h, fps):
+    for ext, fourcc in ((".webm", "VP80"), (".mp4", "avc1"), (".mp4", "mp4v")):
+        path = str(Path(folder) / (name + ext))
+        writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*fourcc), fps, (w, h))
+        if writer.isOpened():
+            return writer, path
+    raise gr.Error("Could not write a video on this machine: OpenCV has no usable codec.")
+
+
+def write_views(method, smoky, res, folder, fps, writers, paths):
+    """Append one frame to each view's video, opening the files on the first frame."""
+    views = make_views(method, res)
+    for name, img in {SIDE_BY_SIDE: np.hstack([smoky, views[RESTORED]]), **views}.items():
+        if name not in writers:
+            h, w = img.shape[:2]
+            stem = "refdesmoke_" + name.lower().replace(" ", "_")
+            writers[name], paths[name] = open_writer(folder, stem, w, h, fps)
+        writers[name].write(cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
+
+
+def desmoke_clip(path, ref, spec, n_ref, max_frames, max_w):
+    """Yields (frames done, frames to do), then the finished {"views", "facts", "auto_ref"}."""
+    opened = open_clip(path)
+    if opened is None:
+        raise gr.Error("Could not read this video. Try an MP4 file.")
+    cap, total, fps = opened
+    method, writers, paths = get_method(spec), {}, {}
+    try:
+        frames = read_frames(cap, int(max_frames), max_w)
+        auto_ref = None
+        if ref is None and method.needs_ref:
+            first = list(itertools.islice(frames, max(1, int(n_ref))))
+            if not first:
+                raise gr.Error("This video has no readable frames.")
+            ref = auto_ref = np.median(np.stack(first), axis=0).astype(np.uint8)
+            frames = itertools.chain(first, frames)
+
+        todo = min(total, int(max_frames)) if total > 0 else int(max_frames)
+        folder, done, spent = tempfile.mkdtemp(dir=OUT_DIR.name), 0, 0.0
+        for smoky in frames:
+            res, ms = infer(method, smoky, ref)
+            write_views(method, smoky, res, folder, fps, writers, paths)
+            done, spent = done + 1, spent + ms
+            yield done, max(todo, done)
+        if not done:
+            raise gr.Error("This video has no readable frames.")
+    finally:
+        cap.release()
+        for writer in writers.values():
+            writer.release()
+
+    h, w = smoky.shape[:2]
+    count = f"First {done} of {total} frames" if total > done else f"{done} frames"
+    yield {"views": paths, "auto_ref": auto_ref,
+           "facts": [MODEL_NAMES.get(method.name, method.name), count, f"{w} × {h}",
+                     f"{spent / done:.0f} ms per frame"]}
 
 
 def video_tab(video, ref, spec, n_ref, max_frames, max_w, progress=gr.Progress()):
     if video is None:
         raise gr.Error("Upload a video.")
-    method = get_method(spec)
-    cap = cv2.VideoCapture(video)
-    fps = cap.get(cv2.CAP_PROP_FPS) or 25
-    frames = []
-    while len(frames) < int(max_frames):
-        ok, f = cap.read()
-        if not ok:
-            break
-        frames.append(limit_width(cv2.cvtColor(f, cv2.COLOR_BGR2RGB), int(max_w)))
-    cap.release()
-    if not frames:
-        raise gr.Error("Could not read any frames from the video.")
-
-    if ref is None and method.needs_ref:
-        k = max(1, min(int(n_ref), len(frames)))
-        ref = np.median(np.stack(frames[:k]), axis=0).astype(np.uint8)
-        ref_note = f"reference = median of first {k} frames"
-    else:
-        ref_note = "reference = uploaded image" if ref is not None else "no reference used"
-
-    h, w = frames[0].shape[:2]
-    writer, path = open_writer(3 * w, h, fps)
-    spent = 0.0
-    for f in progress.tqdm(frames, desc="desmoking"):
-        res, ms = infer(method, f, ref)
-        views, spent = make_views(method, res), spent + ms
-        unsure = views.get(UNSURE, np.zeros_like(f))
-        writer.write(cv2.cvtColor(np.hstack([f, views[RESTORED], unsure]), cv2.COLOR_RGB2BGR))
-    writer.release()
-    info = f"{len(frames)} frames at {w}x{h}, {spent / len(frames):.0f} ms per frame; {ref_note}"
-    return path, path, ref, info
+    for step in desmoke_clip(video, ref, spec, n_ref, max_frames, max_w):
+        if isinstance(step, tuple):
+            progress(step, desc="Removing smoke")
+    path = step["views"][SIDE_BY_SIDE]
+    return path, path, step["auto_ref"] if ref is None else ref, ", ".join(step["facts"])
 
 
 # ---------------------------------------------------------------- interface
@@ -346,7 +389,7 @@ def build_ui(all_runs=False):
                 n_ref = gr.Number(value=15, precision=0, label="Frames for auto reference")
                 max_frames = gr.Number(value=300, precision=0, label="Max frames")
             vgo = gr.Button("Desmoke video", variant="primary")
-            vout = gr.Video(label="Smoky | Restored | Unsure areas")
+            vout = gr.Video(label="Smoky | Restored")
             vfile = gr.File(label="Download")
             used_ref = gr.Image(label="Reference used")
             vinfo = gr.Markdown()
