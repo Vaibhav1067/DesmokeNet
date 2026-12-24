@@ -96,3 +96,11 @@ def test_ground_truth_is_shown_for_known_frames(fake, tmp_path, monkeypatch):
     result = app.process_image(smoky, truth, "fake", 640)
     assert (result["views"][app.TRUTH] == truth).all()
     assert result["facts"][-1].startswith("PSNR inf dB, smoky input 2")
+
+
+def test_missing_inputs_are_reported_on_the_field(fake):
+    img = np.zeros((8, 8, 3), np.uint8)
+    valid = lambda *a: [r["is_valid"] for r in app.check_image(*a, "fake", 640, app.RESTORED)]
+    assert valid(img, img) == [True] * 5
+    assert valid(img, None) == [True, False, True, True, True]
+    assert valid(None, img) == [False, True, True, True, True]

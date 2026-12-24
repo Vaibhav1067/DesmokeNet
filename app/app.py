@@ -207,11 +207,16 @@ def show_result(result, view):
 
 
 def run_image(smoky, ref, spec, max_w, view):
-    if smoky is None:
-        raise gr.Error("Upload a smoky image.")
-    if ref is None and get_method(spec).needs_ref:
-        raise gr.Error("This model needs a clean reference frame of the same camera view.")
     return show_result(process_image(smoky, ref, spec, max_w), view)
+
+
+def check_image(smoky, ref, spec, max_w, view):
+    needs_ref = get_method(spec).needs_ref
+    ok = gr.validate(True, "")
+    return [gr.validate(smoky is not None, "Add a smoky frame first."),
+            gr.validate(ref is not None or not needs_ref,
+                        "Add a clean frame from the same camera. This model compares the two."),
+            ok, ok, ok]
 
 
 def switch_view(result, view):
@@ -341,7 +346,7 @@ def build_ui(all_runs=False):
         # Image events
         image_in = [smoky, ref, model, max_w, view]
         image_out = [result, empty, panel, slider, view, note, info]
-        go.click(run_image, image_in, image_out, show_progress_on=slider)
+        go.click(run_image, image_in, image_out, validator=check_image, show_progress_on=slider)
         view.input(switch_view, [result, view], [slider, note], show_progress="hidden")
         gr.on([smoky.input, smoky.clear, ref.input, ref.clear],
               lambda v: show_result(None, v), view, image_out, show_progress="hidden")
