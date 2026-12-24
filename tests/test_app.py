@@ -21,9 +21,9 @@ def test_final_models_come_first_with_readable_names(tmp_path, monkeypatch):
     make_run(runs, "abl_single_s0")
     monkeypatch.setattr(app, "CKPT_DIRS", (final, runs))
     choices = app.model_choices()
-    assert [name for name, _ in choices] == ["RefDesmoke", "abl_single_s0",
-                                             "DCP (classical baseline)"]
+    assert [name for name, _ in choices] == ["RefDesmoke", "DCP (classical baseline)"]
     assert app.default_model(choices) == choices[0][1]
+    assert "abl_single_s0" in dict(app.model_choices(all_runs=True))
 
 
 def test_models_fall_back_to_training_runs_then_dcp(tmp_path, monkeypatch):

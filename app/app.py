@@ -1,6 +1,7 @@
 """RefDesmoke demo: runs locally in the browser on your own GPU.
 
-    python app/app.py            then open http://127.0.0.1:7860
+    python app/app.py              then open http://127.0.0.1:7860
+    python app/app.py --all-runs   also list every training run in the model menu
 
 Image tab: smoky frame (+ optional clean reference) -> restored frame, confidence, gate map.
 Video tab: CCTV clip -> side-by-side video [smoky | restored | confidence]. If no reference is
@@ -9,6 +10,7 @@ uploaded, the median of the first N frames is used, so the clip should start bef
 Final checkpoints are read from C:/data/kaggle_ckpts (override with REFDESMOKE_CKPTS), training
 runs from runs/.
 """
+import argparse
 import os
 import sys
 import tempfile
@@ -41,11 +43,12 @@ def find_checkpoints():
     return {p.parent.name: str(p) for d in CKPT_DIRS for p in sorted(d.glob("*/best.pt"))}
 
 
-def model_choices():
-    """(label, value) pairs: the paper's models first, then training runs, then the baseline."""
+def model_choices(all_runs=False):
+    """(label, value) pairs: the paper's models first, training runs only if asked for or needed."""
     ckpts = find_checkpoints()
     choices = [(name, ckpts[run]) for run, name in MODEL_NAMES.items() if run in ckpts]
-    choices += [(run, path) for run, path in ckpts.items() if run not in MODEL_NAMES]
+    if all_runs or not choices:
+        choices += [(run, path) for run, path in ckpts.items() if run not in MODEL_NAMES]
     return choices + [(MODEL_NAMES["dcp"], "dcp")]
 
 
@@ -154,8 +157,8 @@ def video_tab(video, ref, spec, n_ref, max_frames, max_w, progress=gr.Progress()
     return path, path, (ref if ref is not None else None), info
 
 
-def build_ui():
-    choices = model_choices()
+def build_ui(all_runs=False):
+    choices = model_choices(all_runs)
     with gr.Blocks(title="RefDesmoke") as ui:
         gr.Markdown("# RefDesmoke\nReference-guided, uncertainty-aware smoke removal for fixed cameras. "
                     "Confidence: bright = trust the pixel, dark = the model is unsure (likely hallucination).")
@@ -163,7 +166,7 @@ def build_ui():
             method = gr.Dropdown(choices, value=default_model(choices), label="Method")
             refresh = gr.Button("Refresh models", scale=0)
             max_w = gr.Slider(256, 1280, value=640, step=32, label="Max width (px)")
-        refresh.click(lambda: gr.Dropdown(choices=model_choices()), outputs=method)
+        refresh.click(lambda: gr.Dropdown(choices=model_choices(all_runs)), outputs=method)
 
         with gr.Tab("Image"):
             with gr.Row():
@@ -195,4 +198,7 @@ def build_ui():
 
 
 if __name__ == "__main__":
-    build_ui().launch(server_name="127.0.0.1")
+    parser = argparse.ArgumentParser(description="RefDesmoke demo")
+    parser.add_argument("--all-runs", action="store_true", help="list every training run")
+    args = parser.parse_args()
+    build_ui(args.all_runs).launch(server_name="127.0.0.1")
