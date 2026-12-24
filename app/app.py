@@ -3,9 +3,10 @@
     python app/app.py              then open http://127.0.0.1:7860
     python app/app.py --all-runs   also list every training run in the model menu
 
-Image tab: smoky frame (+ optional clean reference) -> restored frame, unsure areas, changed areas.
-Video tab: CCTV clip -> side-by-side video [smoky | restored | unsure areas]. If no reference is
-uploaded, the median of the first N frames is used, so the clip should start before the smoke.
+Image tab: smoky frame + clean reference -> before/after slider, with the areas the model is
+unsure about or where the reference is out of date marked on the result.
+Video tab: CCTV clip -> side-by-side video. If no reference is uploaded, the median of the first
+frames is used, so the clip should start before the smoke.
 
 Final checkpoints are read from C:/data/kaggle_ckpts (override with REFDESMOKE_CKPTS), training
 runs from runs/.
@@ -29,8 +30,10 @@ from refdesmoke.metrics import psnr_from_mse, rgb_to_y  # noqa: E402
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 CKPT_DIRS = (Path(os.environ.get("REFDESMOKE_CKPTS", "C:/data/kaggle_ckpts")), ROOT / "runs")
-
 CASES_DIR = ROOT / "app_test_images"
+OUT_DIR = tempfile.TemporaryDirectory(prefix="refdesmoke_")  # removed when the app exits
+
+# ---------------------------------------------------------------- models
 
 MODEL_NAMES = {
     "gated_v2_e40_s0": "RefDesmoke",
@@ -69,6 +72,29 @@ def get_method(spec):
     return _methods[spec]
 
 
+# ---------------------------------------------------------------- inference and overlays
+
+AMBER, PINK = (245, 166, 35), (230, 70, 140)
+ERR_LOW, ERR_HIGH = 8, 30  # expected error, in 0-255 levels, where the amber starts and peaks
+
+RESTORED, UNSURE, CHANGED, TRUTH = "Restored", "Unsure areas", "Changed areas", "Ground truth"
+CAPTIONS = {
+    RESTORED: "Drag the handle: smoky input on the left, smoke removed on the right.",
+    UNSURE: '<i class="key amber"></i>Amber marks pixels the model expects to get wrong. '
+            "Stronger means less certain.",
+    CHANGED: '<i class="key pink"></i>Pink marks areas that changed since the reference, '
+             "so the model ignored it there.",
+    TRUTH: "The real smoke-free frame, for checking the result.",
+}
+
+
+def limit_width(img, max_w):
+    h, w = img.shape[:2]
+    if w <= max_w:
+        return img
+    return cv2.resize(img, (int(max_w), int(h * max_w / w) // 2 * 2), interpolation=cv2.INTER_AREA)
+
+
 def infer(method, smoky, ref):
     """Run one frame; returns the raw method output and the model time in ms."""
     h, w = smoky.shape[:2]
@@ -83,12 +109,6 @@ def infer(method, smoky, ref):
     res = method(smoky, ref)
     sync()
     return res, 1000 * (time.perf_counter() - t0)
-
-
-AMBER, PINK = (245, 166, 35), (230, 70, 140)
-ERR_LOW, ERR_HIGH = 8, 30  # expected error, in 0-255 levels, where the amber starts and peaks
-
-RESTORED, UNSURE, CHANGED = "Restored", "Unsure areas", "Changed areas"
 
 
 def tint(img, alpha, color):
@@ -120,17 +140,7 @@ def make_views(method, res):
     return views
 
 
-def run_frame(method, smoky_u8, ref_u8):
-    res, ms = infer(method, smoky_u8, ref_u8)
-    views = make_views(method, res)
-    return views[RESTORED], views.get(UNSURE), views.get(CHANGED), ms
-
-
-def limit_width(img, max_w):
-    h, w = img.shape[:2]
-    if w <= max_w:
-        return img
-    return cv2.resize(img, (max_w, int(h * max_w / w) // 2 * 2), interpolation=cv2.INTER_AREA)
+# ---------------------------------------------------------------- test cases
 
 
 def read_rgb(path):
@@ -158,24 +168,63 @@ def psnr_y(a, b):
     return psnr_from_mse(((ya - yb) ** 2).mean().item())
 
 
-def image_tab(smoky, ref, spec, max_w):
+# ---------------------------------------------------------------- image tab
+
+
+def caption(view):
+    return f'<p class="caption">{CAPTIONS[view]}</p>'
+
+
+def facts(*items):
+    return '<p class="facts">' + "".join(f"<span>{i}</span>" for i in items) + "</p>"
+
+
+def process_image(smoky, ref, spec, max_w):
+    """Returns {"smoky", "views", "facts"} for one frame."""
+    truth_path = _truth_by_pixels.get(smoky.tobytes())
+    method = get_method(spec)
+    smoky = limit_width(smoky, max_w)
+    res, ms = infer(method, smoky, ref)
+    views = make_views(method, res)
+    h, w = smoky.shape[:2]
+    items = [MODEL_NAMES.get(method.name, method.name), f"{w} × {h}", f"{ms:.0f} ms"]
+    if truth_path is not None:
+        views[TRUTH] = limit_width(read_rgb(truth_path), max_w)
+        before, after = (psnr_y(x, views[TRUTH]) for x in (smoky, views[RESTORED]))
+        items.append(f"PSNR {after:.1f} dB, smoky input {before:.1f} dB")
+    return {"smoky": smoky, "views": views, "facts": items}
+
+
+def show_result(result, view):
+    """Updates for [result, empty, panel, slider, view, caption, facts]."""
+    if result is None:
+        return None, gr.update(visible=True), gr.update(visible=False), None, gr.skip(), "", ""
+    names = list(result["views"])
+    view = view if view in names else RESTORED
+    return (result, gr.update(visible=False), gr.update(visible=True),
+            (result["smoky"], result["views"][view]), gr.update(choices=names, value=view),
+            caption(view), facts(*result["facts"]))
+
+
+def run_image(smoky, ref, spec, max_w, view):
     if smoky is None:
         raise gr.Error("Upload a smoky image.")
-    method = get_method(spec)
-    if method.needs_ref and ref is None:
+    if ref is None and get_method(spec).needs_ref:
         raise gr.Error("This model needs a clean reference frame of the same camera view.")
-    truth_path = _truth_by_pixels.get(smoky.tobytes())
-    smoky = limit_width(smoky, int(max_w))
-    out, conf, gate, ms = run_frame(method, smoky, ref)
-    info = f"{MODEL_NAMES.get(method.name, method.name)} on {DEVICE}: {ms:.1f} ms at {smoky.shape[1]}x{smoky.shape[0]}"
-    if truth_path is not None:
-        truth = limit_width(read_rgb(truth_path), int(max_w))
-        info += f", PSNR {psnr_y(out, truth):.1f} dB (smoky input {psnr_y(smoky, truth):.1f} dB)"
-    return out, conf, gate, info
+    return show_result(process_image(smoky, ref, spec, max_w), view)
+
+
+def switch_view(result, view):
+    if result is None or view not in result["views"]:
+        return gr.skip(), gr.skip()
+    return (result["smoky"], result["views"][view]), caption(view)
+
+
+# ---------------------------------------------------------------- video tab
 
 
 def open_writer(w, h, fps):
-    tmp = Path(tempfile.mkdtemp())
+    tmp = Path(tempfile.mkdtemp(dir=OUT_DIR.name))
     for name, fourcc in (("out.webm", "VP80"), ("out.mp4", "avc1"), ("out.mp4", "mp4v")):
         wr = cv2.VideoWriter(str(tmp / name), cv2.VideoWriter_fourcc(*fourcc), fps, (w, h))
         if wr.isOpened():
@@ -210,44 +259,63 @@ def video_tab(video, ref, spec, n_ref, max_frames, max_w, progress=gr.Progress()
     writer, path = open_writer(3 * w, h, fps)
     spent = 0.0
     for f in progress.tqdm(frames, desc="desmoking"):
-        out, conf, _, ms = run_frame(method, f, ref)
-        spent += ms
-        conf = conf if conf is not None else np.zeros_like(f)
-        writer.write(cv2.cvtColor(np.hstack([f, out, conf]), cv2.COLOR_RGB2BGR))
+        res, ms = infer(method, f, ref)
+        views, spent = make_views(method, res), spent + ms
+        unsure = views.get(UNSURE, np.zeros_like(f))
+        writer.write(cv2.cvtColor(np.hstack([f, views[RESTORED], unsure]), cv2.COLOR_RGB2BGR))
     writer.release()
-    info = f"{len(frames)} frames at {w}x{h}, {spent / len(frames):.0f} ms per frame on {DEVICE}; {ref_note}"
-    return path, path, (ref if ref is not None else None), info
+    info = f"{len(frames)} frames at {w}x{h}, {spent / len(frames):.0f} ms per frame; {ref_note}"
+    return path, path, ref, info
+
+
+# ---------------------------------------------------------------- interface
 
 
 def build_ui(all_runs=False):
     choices = model_choices(all_runs)
-    with gr.Blocks(title="RefDesmoke") as ui:
-        gr.Markdown("# RefDesmoke\nReference-guided, uncertainty-aware smoke removal for fixed cameras. "
-                    "Amber marks pixels the model expects to get wrong; pink marks areas that "
-                    "changed since the reference.")
-        with gr.Row():
-            method = gr.Dropdown(choices, value=default_model(choices), label="Method")
-            refresh = gr.Button("Refresh models", scale=0)
-            max_w = gr.Slider(256, 1280, value=640, step=32, label="Max width (px)")
-        refresh.click(lambda: gr.Dropdown(choices=model_choices(all_runs)), outputs=method)
+    start = default_model(choices)
 
-        with gr.Tab("Image"):
-            with gr.Row():
-                smoky = gr.Image(label="Smoky frame", type="numpy")
-                ref = gr.Image(label="Clean reference (same camera, before the fire)", type="numpy")
-            go = gr.Button("Desmoke", variant="primary")
-            with gr.Row():
-                out = gr.Image(label="Restored")
-                conf = gr.Image(label=UNSURE)
-                gate = gr.Image(label=CHANGED)
-            info = gr.Markdown()
-            go.click(image_tab, [smoky, ref, method, max_w], [out, conf, gate, info])
+    with gr.Blocks(title="RefDesmoke", fill_width=True, delete_cache=(3600, 86400)) as ui:
+        with gr.Row(elem_id="top"):
+            gr.HTML("<h1>RefDesmoke</h1><p>Removes smoke from fixed-camera footage by comparing "
+                    "it with a clean frame of the same view.</p>", padding=False)
+            model = gr.Dropdown(choices, value=start, label="Model", filterable=False,
+                                scale=0, min_width=280)
+
+        with gr.Tab("Image"), gr.Row(elem_classes="work"):
+            with gr.Column(scale=0, min_width=300, elem_classes="inputs"):
+                smoky = gr.Image(label="Smoky frame", sources=["upload"], height=190,
+                                 placeholder="Drop an image or click to choose", buttons=[],
+                                 elem_classes="field")
+                ref = gr.Image(label="Clean reference, same camera", height=190,
+                               sources=["upload"], buttons=[],
+                               placeholder="Drop an image or click to choose",
+                               elem_classes="field")
+                go = gr.Button("Remove smoke", variant="primary")
+                with gr.Accordion("Settings", open=False):
+                    max_w = gr.Slider(256, 1280, value=1280, step=32, label="Processing width (px)",
+                                      info="Wider frames are scaled down.")
+            with gr.Column(elem_classes="stage"):
+                result = gr.State()
+                empty = gr.HTML('<div class="empty"><p>Your result will appear here.</p>'
+                                "<p>Add a smoky frame and a clean reference.</p></div>",
+                                padding=False)
+                with gr.Column(visible=False) as panel:
+                    view = gr.Radio([RESTORED], value=RESTORED, show_label=False, label="View",
+                                    container=False, elem_classes="views")
+                    slider = gr.ImageSlider(show_label=False, label="Smoky input and result",
+                                            format="png", buttons=["download", "fullscreen"],
+                                            interactive=False, elem_classes="viewer")
+                    with gr.Row(elem_classes="under"):
+                        note = gr.HTML(padding=False)
+                        info = gr.HTML(padding=False)
 
         with gr.Tab("Video"):
             with gr.Row():
                 video = gr.Video(label="CCTV clip (should start before the smoke)")
                 vref = gr.Image(label="Optional clean reference", type="numpy")
             with gr.Row():
+                vmax_w = gr.Slider(256, 1280, value=640, step=32, label="Processing width (px)")
                 n_ref = gr.Number(value=15, precision=0, label="Frames for auto reference")
                 max_frames = gr.Number(value=300, precision=0, label="Max frames")
             vgo = gr.Button("Desmoke video", variant="primary")
@@ -255,8 +323,16 @@ def build_ui(all_runs=False):
             vfile = gr.File(label="Download")
             used_ref = gr.Image(label="Reference used")
             vinfo = gr.Markdown()
-            vgo.click(video_tab, [video, vref, method, n_ref, max_frames, max_w],
+            vgo.click(video_tab, [video, vref, model, n_ref, max_frames, vmax_w],
                       [vout, vfile, used_ref, vinfo])
+
+        # Image events
+        image_in = [smoky, ref, model, max_w, view]
+        image_out = [result, empty, panel, slider, view, note, info]
+        go.click(run_image, image_in, image_out, show_progress_on=slider)
+        view.input(switch_view, [result, view], [slider, note], show_progress="hidden")
+        gr.on([smoky.input, smoky.clear, ref.input, ref.clear],
+              lambda v: show_result(None, v), view, image_out, show_progress="hidden")
     return ui
 
 
@@ -264,4 +340,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="RefDesmoke demo")
     parser.add_argument("--all-runs", action="store_true", help="list every training run")
     args = parser.parse_args()
-    build_ui(args.all_runs).launch(server_name="127.0.0.1")
+    build_ui(args.all_runs).launch(
+        server_name="127.0.0.1")

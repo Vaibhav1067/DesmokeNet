@@ -2,6 +2,7 @@
 import sys
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 import torch
@@ -86,3 +87,12 @@ def test_only_complete_cases_are_listed(tmp_path, monkeypatch):
         (tmp_path / f"{name}.png").touch()
     monkeypatch.setattr(app, "CASES_DIR", tmp_path)
     assert [c["smoky"].name for c in app.load_cases()] == ["case01_smoky.png"]
+
+
+def test_ground_truth_is_shown_for_known_frames(fake, tmp_path, monkeypatch):
+    smoky, truth = np.full((40, 60, 3), 90, np.uint8), np.full((40, 60, 3), 100, np.uint8)
+    cv2.imwrite(str(tmp_path / "truth.png"), truth)
+    monkeypatch.setitem(app._truth_by_pixels, smoky.tobytes(), tmp_path / "truth.png")
+    result = app.process_image(smoky, truth, "fake", 640)
+    assert (result["views"][app.TRUTH] == truth).all()
+    assert result["facts"][-1].startswith("PSNR inf dB, smoky input 2")
