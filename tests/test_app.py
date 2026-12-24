@@ -139,3 +139,10 @@ def test_unreadable_clip_is_rejected(tmp_path):
     bad = tmp_path / "bad.mp4"
     bad.write_bytes(b"not a video")
     assert app.open_clip(str(bad)) is None
+
+
+def test_cancelling_a_clip_releases_its_files(fake, clip):
+    job = app.desmoke_clip(clip, None, "fake", 5, 10, 640)
+    next(job)
+    job.close()
+    Path(clip).unlink()  # fails on Windows if the capture is still open

@@ -308,7 +308,7 @@ def desmoke_clip(path, ref, spec, n_ref, max_frames, max_w):
             yield done, max(todo, done)
         if not done:
             raise gr.Error("This video has no readable frames.")
-    finally:
+    finally:  # also runs when the user cancels
         cap.release()
         for writer in writers.values():
             writer.release()
@@ -338,19 +338,20 @@ def preview_clip(path):
 
 
 def run_video(path, ref, spec, n_ref, max_frames, max_w):
-    """Updates for [result, player, view, caption, facts, auto_ref]."""
-    skip = gr.skip()
-    yield skip, skip, skip, skip, facts("Starting"), skip
+    """Updates for [result, player, view, caption, facts, auto_ref, run button, cancel button]."""
+    skip, running = gr.skip(), (gr.update(visible=False), gr.update(visible=True))
+    yield skip, skip, skip, skip, facts("Starting"), skip, *running
     for step in desmoke_clip(path, ref, spec, n_ref, max_frames, max_w):
         if isinstance(step, tuple):
             done, todo = step
             bar = f'<progress value="{done}" max="{todo}"></progress>Frame {done} of {todo}'
-            yield skip, skip, skip, skip, facts(bar), skip
+            yield skip, skip, skip, skip, facts(bar), skip, skip, skip
     names = list(step["views"])
     auto_ref = step["auto_ref"]
     yield (step, step["views"][SIDE_BY_SIDE],
            gr.update(choices=names, value=SIDE_BY_SIDE, visible=True), caption(SIDE_BY_SIDE),
-           facts(*step["facts"]), gr.update(value=auto_ref, visible=auto_ref is not None))
+           facts(*step["facts"]), gr.update(value=auto_ref, visible=auto_ref is not None),
+           gr.update(visible=True), gr.update(visible=False))
 
 
 def check_video(path, *rest):
@@ -424,6 +425,7 @@ def build_ui(all_runs=False):
                                             "should start before the smoke",
                                 elem_classes="field")
                 vgo = gr.Button("Remove smoke", variant="primary")
+                cancel = gr.Button("Cancel", visible=False)
                 with gr.Accordion("Settings", open=False):
                     vmax_w = gr.Slider(256, 1280, value=640, step=32, label="Processing width (px)",
                                        info="Wider frames are scaled down. Lower is faster.")
@@ -459,11 +461,16 @@ def build_ui(all_runs=False):
                 run_image, image_in, image_out, show_progress_on=slider)
 
         # Video events
-        video_out = [vresult, player, vview, vnote, vinfo, auto_ref]
+        video_out = [vresult, player, vview, vnote, vinfo, auto_ref, vgo, cancel]
         preview_out = [clip, vresult, vempty, vpanel, player, vview, vnote, vinfo, auto_ref]
         gr.on([clip.upload, clip.clear], preview_clip, clip, preview_out, show_progress="hidden")
-        vgo.click(run_video, [clip, vref, model, n_ref, max_frames, vmax_w], video_out,
-                  validator=check_video, show_progress="hidden")
+        job = vgo.click(run_video, [clip, vref, model, n_ref, max_frames, vmax_w], video_out,
+                        validator=check_video, show_progress="hidden")
+        idle = lambda: (gr.update(visible=True), gr.update(visible=False))  # noqa: E731
+        job.failure(idle, None, [vgo, cancel])
+        cancel.click(None, cancels=[job]).then(
+            lambda: (*idle(), facts("Cancelled")), None, [vgo, cancel, vinfo],
+            show_progress="hidden")
         vview.input(switch_video, [vresult, vview], [player, vnote], show_progress="hidden")
 
         # Only show the reference inputs when the chosen model uses one.
