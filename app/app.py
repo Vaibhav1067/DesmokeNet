@@ -60,6 +60,9 @@ def default_model(choices):
 def get_method(spec):
     if spec not in _methods:
         _methods[spec] = load_method(spec, DEVICE)
+        # The first GPU pass includes one-off setup; do it here so reported times are real.
+        blank = np.zeros((360, 640, 3), np.uint8)
+        infer(_methods[spec], blank, blank)
     return _methods[spec]
 
 
@@ -69,22 +72,32 @@ def heatmap(map01, h, w):
     return cv2.cvtColor(cv2.applyColorMap(u8, cv2.COLORMAP_VIRIDIS), cv2.COLOR_BGR2RGB)
 
 
+def infer(method, smoky, ref):
+    """Run one frame; returns the raw method output and the model time in ms."""
+    h, w = smoky.shape[:2]
+    if ref is not None:
+        if ref.shape[:2] != (h, w):
+            ref = cv2.resize(ref, (w, h), interpolation=cv2.INTER_AREA)
+        ref = to_batch(ref, DEVICE)
+    smoky = to_batch(smoky, DEVICE)
+    sync = torch.cuda.synchronize if DEVICE == "cuda" else lambda: None
+    sync()
+    t0 = time.perf_counter()
+    res = method(smoky, ref)
+    sync()
+    return res, 1000 * (time.perf_counter() - t0)
+
+
 def run_frame(method, smoky_u8, ref_u8):
     h, w = smoky_u8.shape[:2]
-    smoky = to_batch(smoky_u8, DEVICE)
-    ref = None
-    if ref_u8 is not None:
-        if ref_u8.shape[:2] != (h, w):
-            ref_u8 = cv2.resize(ref_u8, (w, h), interpolation=cv2.INTER_AREA)
-        ref = to_batch(ref_u8, DEVICE)
-    res = method(smoky, ref)
+    res, ms = infer(method, smoky_u8, ref_u8)
     out = to_u8(res["out"])
     conf = gate = None
     if res["log_b"] is not None:
         conf = heatmap(confidence_from_log_b(res["log_b"])[0, 0].cpu().numpy(), h, w)
     if res["gate"] is not None:
         gate = heatmap(res["gate"][0, 0].float().cpu().numpy(), h, w)
-    return out, conf, gate
+    return out, conf, gate, ms
 
 
 def limit_width(img, max_w):
@@ -101,13 +114,7 @@ def image_tab(smoky, ref, spec, max_w):
     if method.needs_ref and ref is None:
         raise gr.Error("This model needs a clean reference frame of the same camera view.")
     smoky = limit_width(smoky, int(max_w))
-    if DEVICE == "cuda":
-        torch.cuda.synchronize()
-    t0 = time.perf_counter()
-    out, conf, gate = run_frame(method, smoky, ref)
-    if DEVICE == "cuda":
-        torch.cuda.synchronize()
-    ms = 1000 * (time.perf_counter() - t0)
+    out, conf, gate, ms = run_frame(method, smoky, ref)
     info = f"{MODEL_NAMES.get(method.name, method.name)} on {DEVICE}: {ms:.1f} ms at {smoky.shape[1]}x{smoky.shape[0]}"
     return out, conf, gate, info
 
@@ -146,14 +153,14 @@ def video_tab(video, ref, spec, n_ref, max_frames, max_w, progress=gr.Progress()
 
     h, w = frames[0].shape[:2]
     writer, path = open_writer(3 * w, h, fps)
-    t0 = time.perf_counter()
+    spent = 0.0
     for f in progress.tqdm(frames, desc="desmoking"):
-        out, conf, _ = run_frame(method, f, ref)
+        out, conf, _, ms = run_frame(method, f, ref)
+        spent += ms
         conf = conf if conf is not None else np.zeros_like(f)
         writer.write(cv2.cvtColor(np.hstack([f, out, conf]), cv2.COLOR_RGB2BGR))
     writer.release()
-    fps_proc = len(frames) / (time.perf_counter() - t0)
-    info = f"{len(frames)} frames at {w}x{h}, {fps_proc:.1f} fps processing on {DEVICE}; {ref_note}"
+    info = f"{len(frames)} frames at {w}x{h}, {spent / len(frames):.0f} ms per frame on {DEVICE}; {ref_note}"
     return path, path, (ref if ref is not None else None), info
 
 
