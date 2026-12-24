@@ -5,7 +5,11 @@
 Image tab: smoky frame (+ optional clean reference) -> restored frame, confidence, gate map.
 Video tab: CCTV clip -> side-by-side video [smoky | restored | confidence]. If no reference is
 uploaded, the median of the first N frames is used, so the clip should start before the smoke.
+
+Final checkpoints are read from C:/data/kaggle_ckpts (override with REFDESMOKE_CKPTS), training
+runs from runs/.
 """
+import os
 import sys
 import tempfile
 import time
@@ -21,19 +25,39 @@ sys.path.insert(0, str(ROOT))
 from refdesmoke.infer import confidence_from_log_b, load_method, to_batch, to_u8  # noqa: E402
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-_cache = {}
+CKPT_DIRS = (Path(os.environ.get("REFDESMOKE_CKPTS", "C:/data/kaggle_ckpts")), ROOT / "runs")
+
+MODEL_NAMES = {
+    "gated_v2_e40_s0": "RefDesmoke",
+    "concat_e40_s0": "Concat (no gate)",
+    "single_large_e40_s0": "Single image (no reference)",
+    "dcp": "DCP (classical baseline)",
+}
+DEFAULT_RUNS = ("gated_v2_e40_s0", "pilot_gated_v2_s0")
+_methods = {}
 
 
-def available_methods():
-    ckpts = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "runs").glob("*/best.pt"))
-    return ["dcp"] + ckpts
+def find_checkpoints():
+    return {p.parent.name: str(p) for d in CKPT_DIRS for p in sorted(d.glob("*/best.pt"))}
+
+
+def model_choices():
+    """(label, value) pairs: the paper's models first, then training runs, then the baseline."""
+    ckpts = find_checkpoints()
+    choices = [(name, ckpts[run]) for run, name in MODEL_NAMES.items() if run in ckpts]
+    choices += [(run, path) for run, path in ckpts.items() if run not in MODEL_NAMES]
+    return choices + [(MODEL_NAMES["dcp"], "dcp")]
+
+
+def default_model(choices):
+    ckpts, values = find_checkpoints(), [v for _, v in choices]
+    return next((ckpts[r] for r in DEFAULT_RUNS if ckpts.get(r) in values), values[0])
 
 
 def get_method(spec):
-    if spec not in _cache:
-        path = spec if spec == "dcp" else str(ROOT / spec)
-        _cache[spec] = load_method(path, DEVICE)
-    return _cache[spec]
+    if spec not in _methods:
+        _methods[spec] = load_method(spec, DEVICE)
+    return _methods[spec]
 
 
 def heatmap(map01, h, w):
@@ -81,7 +105,7 @@ def image_tab(smoky, ref, spec, max_w):
     if DEVICE == "cuda":
         torch.cuda.synchronize()
     ms = 1000 * (time.perf_counter() - t0)
-    info = f"{spec} on {DEVICE}: {ms:.1f} ms at {smoky.shape[1]}x{smoky.shape[0]}"
+    info = f"{MODEL_NAMES.get(method.name, method.name)} on {DEVICE}: {ms:.1f} ms at {smoky.shape[1]}x{smoky.shape[0]}"
     return out, conf, gate, info
 
 
@@ -131,14 +155,15 @@ def video_tab(video, ref, spec, n_ref, max_frames, max_w, progress=gr.Progress()
 
 
 def build_ui():
+    choices = model_choices()
     with gr.Blocks(title="RefDesmoke") as ui:
         gr.Markdown("# RefDesmoke\nReference-guided, uncertainty-aware smoke removal for fixed cameras. "
                     "Confidence: bright = trust the pixel, dark = the model is unsure (likely hallucination).")
         with gr.Row():
-            method = gr.Dropdown(available_methods(), value="dcp", label="Method")
+            method = gr.Dropdown(choices, value=default_model(choices), label="Method")
             refresh = gr.Button("Refresh models", scale=0)
             max_w = gr.Slider(256, 1280, value=640, step=32, label="Max width (px)")
-        refresh.click(lambda: gr.Dropdown(choices=available_methods()), outputs=method)
+        refresh.click(lambda: gr.Dropdown(choices=model_choices()), outputs=method)
 
         with gr.Tab("Image"):
             with gr.Row():
