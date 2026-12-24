@@ -25,6 +25,22 @@ python app/app.py
 
 Synthetic numbers only show that the code works. They are not paper results.
 
+## Demo app
+
+```bash
+python app/app.py              # then open http://127.0.0.1:7860
+python app/app.py --all-runs   # also list every training run in the model menu
+```
+
+- **Image:** drag between the smoky frame and the result. *Unsure areas* marks pixels the model
+  expects to get wrong; *Changed areas* marks where the scene no longer matches the reference.
+- **Video:** the same views for a clip. Without a reference image, the median of the first 15 frames
+  is used, so the clip should start before the smoke.
+- **Models:** the final checkpoints are read from `C:/data/kaggle_ckpts/<run>/best.pt` (set
+  `REFDESMOKE_CKPTS` to use another folder). If none are there, the app lists `runs/` instead.
+- **Test cases:** `caseNN_smoky.png`, `caseNN_reference.png` and `caseNN_ground_truth.png` in
+  `app_test_images/` appear as one-click samples with their PSNR.
+
 ## Real data (SmokeBench)
 
 1. Download `SmokeBench.zip` (1.5 GB, linked from [ncfjd/SmokeBench](https://github.com/ncfjd/SmokeBench))
@@ -48,5 +64,5 @@ Synthetic numbers only show that the code works. They are not paper results.
 | `refdesmoke/dcp.py` | classical Dark Channel Prior baseline |
 | `refdesmoke/infer.py` | one interface over models and baselines (used by eval and app) |
 | `scripts/` | `train.py`, `evaluate.py`, `make_synthetic.py` |
-| `app/app.py` | Gradio demo, image and video modes |
+| `app/` | Gradio demo: `app.py` and its `style.css` |
 | `tests/` | `pytest tests` |
