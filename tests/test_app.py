@@ -79,3 +79,10 @@ def test_dcp_shows_no_uncertainty_it_does_not_have():
     method = app.get_method("dcp")
     img = np.random.default_rng(0).integers(0, 255, (48, 64, 3), np.uint8)
     assert list(app.make_views(method, app.infer(method, img, None)[0])) == [app.RESTORED]
+
+
+def test_only_complete_cases_are_listed(tmp_path, monkeypatch):
+    for name in ("case01_smoky", "case01_reference", "case01_ground_truth", "case02_smoky"):
+        (tmp_path / f"{name}.png").touch()
+    monkeypatch.setattr(app, "CASES_DIR", tmp_path)
+    assert [c["smoky"].name for c in app.load_cases()] == ["case01_smoky.png"]

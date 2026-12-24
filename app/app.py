@@ -25,9 +25,12 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from refdesmoke.infer import load_method, to_batch, to_u8  # noqa: E402
+from refdesmoke.metrics import psnr_from_mse, rgb_to_y  # noqa: E402
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 CKPT_DIRS = (Path(os.environ.get("REFDESMOKE_CKPTS", "C:/data/kaggle_ckpts")), ROOT / "runs")
+
+CASES_DIR = ROOT / "app_test_images"
 
 MODEL_NAMES = {
     "gated_v2_e40_s0": "RefDesmoke",
@@ -130,15 +133,44 @@ def limit_width(img, max_w):
     return cv2.resize(img, (max_w, int(h * max_w / w) // 2 * 2), interpolation=cv2.INTER_AREA)
 
 
+def read_rgb(path):
+    return cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+
+
+def load_cases():
+    """Complete smoky / reference / ground truth triples in app_test_images/."""
+    cases = []
+    for smoky in sorted(CASES_DIR.glob("case*_smoky.png")):
+        case = {"smoky": smoky, **{k: smoky.with_name(smoky.name.replace("smoky", k))
+                                   for k in ("reference", "ground_truth")}}
+        if all(p.exists() for p in case.values()):
+            cases.append(case)
+    return cases
+
+
+CASES = load_cases()
+_truth_by_pixels = {read_rgb(c["smoky"]).tobytes(): c["ground_truth"] for c in CASES}
+
+
+def psnr_y(a, b):
+    """Luma PSNR, computed as in the paper."""
+    ya, yb = (rgb_to_y(to_batch(x, "cpu")) for x in (a, b))
+    return psnr_from_mse(((ya - yb) ** 2).mean().item())
+
+
 def image_tab(smoky, ref, spec, max_w):
     if smoky is None:
         raise gr.Error("Upload a smoky image.")
     method = get_method(spec)
     if method.needs_ref and ref is None:
         raise gr.Error("This model needs a clean reference frame of the same camera view.")
+    truth_path = _truth_by_pixels.get(smoky.tobytes())
     smoky = limit_width(smoky, int(max_w))
     out, conf, gate, ms = run_frame(method, smoky, ref)
     info = f"{MODEL_NAMES.get(method.name, method.name)} on {DEVICE}: {ms:.1f} ms at {smoky.shape[1]}x{smoky.shape[0]}"
+    if truth_path is not None:
+        truth = limit_width(read_rgb(truth_path), int(max_w))
+        info += f", PSNR {psnr_y(out, truth):.1f} dB (smoky input {psnr_y(smoky, truth):.1f} dB)"
     return out, conf, gate, info
 
 
