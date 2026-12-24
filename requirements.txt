@@ -4,5 +4,5 @@ opencv-python
 pyyaml
 tqdm
 lpips
-gradio
+gradio>=6
 pytest
