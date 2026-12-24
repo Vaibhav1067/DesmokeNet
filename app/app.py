@@ -378,6 +378,31 @@ def switch_video(result, view):
 # ---------------------------------------------------------------- interface
 
 
+def make_theme():
+    """One neutral dark look for both browser colour schemes, so footage is what stands out."""
+    bg, panel, raised, line = "#131313", "#1b1b1b", "#262626", "#333333"
+    text, muted, strong = "#ededed", "#a6a6a6", "#ffffff"
+    values = {
+        "body_background_fill": bg, "body_text_color": text, "body_text_color_subdued": muted,
+        "background_fill_primary": panel, "background_fill_secondary": bg,
+        "border_color_primary": line, "border_color_accent": muted, "color_accent_soft": raised,
+        "block_background_fill": panel, "block_border_color": line, "block_shadow": "none",
+        "block_label_background_fill": "transparent", "block_label_text_color": text,
+        "block_title_text_color": text, "block_info_text_color": muted,
+        "input_background_fill": raised, "input_border_color": line,
+        "input_border_color_focus": muted, "input_placeholder_color": muted,
+        "slider_color": text, "link_text_color": text, "link_text_color_hover": strong,
+        "button_primary_background_fill": text, "button_primary_background_fill_hover": strong,
+        "button_primary_text_color": bg, "button_primary_text_color_hover": bg,
+        "button_primary_border_color": text, "button_primary_border_color_hover": strong,
+        "button_secondary_background_fill": raised, "button_secondary_text_color": text,
+        "button_secondary_background_fill_hover": line, "button_secondary_border_color": line,
+    }
+    theme = gr.themes.Base(primary_hue="neutral", secondary_hue="neutral", neutral_hue="neutral",
+                           radius_size="sm")
+    return theme.set(**values, **{f"{k}_dark": v for k, v in values.items()})
+
+
 def build_ui(all_runs=False):
     choices = model_choices(all_runs)
     start = default_model(choices)
@@ -498,4 +523,5 @@ if __name__ == "__main__":
     parser.add_argument("--all-runs", action="store_true", help="list every training run")
     args = parser.parse_args()
     build_ui(args.all_runs).launch(
-        server_name="127.0.0.1", allowed_paths=[str(CASES_DIR)])
+        server_name="127.0.0.1", theme=make_theme(), footer_links=[],
+        allowed_paths=[str(CASES_DIR)])
