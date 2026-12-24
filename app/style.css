@@ -27,3 +27,30 @@ button[role="tab"].selected { color: var(--body-text-color) !important; font-wei
 .clip button .wrap { font-size: 0; min-height: 0; }
 .clip button .wrap .or { display: none; }
 .clip button .wrap::after { content: "Drop a video or click to choose"; font-size: var(--text-lg); }
+
+/* Result */
+.empty {
+  min-height: clamp(340px, calc(100vh - 332px), 680px); display: grid; place-content: center;
+  gap: 4px;
+  text-align: center; border: 1px dashed var(--border-color-primary); border-radius: 6px;
+}
+.empty p { margin: 0; color: var(--body-text-color-subdued); }
+.empty p:first-child { color: var(--body-text-color); font-weight: 600; }
+/* Gradio caps the slider images at 500px, which crops them in a shorter viewer */
+.viewer img, .viewer video { height: 100%; max-height: 100% !important; }
+
+.under { justify-content: space-between; align-items: baseline; }
+.under > * { flex: 1 1 0 !important; min-width: 0 !important; }
+.under > :last-child { flex: 0 0 auto !important; width: auto !important; }
+.caption, .facts { margin: 0; color: var(--body-text-color-subdued); }
+.facts { display: flex; flex-wrap: wrap; gap: 4px 20px; justify-content: flex-end;
+  font-variant-numeric: tabular-nums; }
+.cases { border: 0; background: none; }
+.cases .grid-wrap { height: auto !important; min-height: 0; max-height: none; overflow: visible;
+  padding: 2px; }
+.cases .grid-container { padding: 0; }
+.cases button { height: auto !important; aspect-ratio: 16 / 9; }
+.key { display: inline-block; width: 12px; height: 12px; margin-right: 8px; border-radius: 2px;
+  vertical-align: -1px; }
+.key.amber { background: rgb(245, 166, 35); }
+.key.pink { background: rgb(230, 70, 140); }

@@ -378,6 +378,9 @@ def switch_video(result, view):
 # ---------------------------------------------------------------- interface
 
 
+VIEWER_HEIGHT = "clamp(300px, calc(100vh - 372px), 640px)"  # keeps the page on one screen
+
+
 def make_theme():
     """One neutral dark look for both browser colour schemes, so footage is what stands out."""
     bg, panel, raised, line = "#131313", "#1b1b1b", "#262626", "#333333"
@@ -439,6 +442,7 @@ def build_ui(all_runs=False):
                                     container=False, elem_classes="views")
                     slider = gr.ImageSlider(show_label=False, label="Smoky input and result",
                                             format="png", buttons=["download", "fullscreen"],
+                                            height=VIEWER_HEIGHT, max_height=VIEWER_HEIGHT,
                                             interactive=False, elem_classes="viewer")
                     with gr.Row(elem_classes="under"):
                         note = gr.HTML(padding=False)
@@ -479,7 +483,7 @@ def build_ui(all_runs=False):
                                      elem_classes="views")
                     player = gr.Video(show_label=False, label="Result", interactive=False,
                                       autoplay=True, loop=True, buttons=["download"],
-                                      elem_classes="viewer")
+                                      height=VIEWER_HEIGHT, elem_classes="viewer")
                     with gr.Row(elem_classes="under"):
                         vnote = gr.HTML(padding=False)
                         vinfo = gr.HTML(padding=False)
