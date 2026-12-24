@@ -220,6 +220,11 @@ def switch_view(result, view):
     return (result["smoky"], result["views"][view]), caption(view)
 
 
+def pick_case(event: gr.SelectData):
+    case = CASES[event.index]
+    return str(case["smoky"]), str(case["reference"])
+
+
 # ---------------------------------------------------------------- video tab
 
 
@@ -297,9 +302,10 @@ def build_ui(all_runs=False):
                                       info="Wider frames are scaled down.")
             with gr.Column(elem_classes="stage"):
                 result = gr.State()
-                empty = gr.HTML('<div class="empty"><p>Your result will appear here.</p>'
-                                "<p>Add a smoky frame and a clean reference.</p></div>",
-                                padding=False)
+                empty = gr.HTML('<div class="empty"><p>Your result will appear here.</p><p>'
+                                + ("Pick a test case below, or add your own frames."
+                                   if CASES else "Add a smoky frame and a clean reference.")
+                                + "</p></div>", padding=False)
                 with gr.Column(visible=False) as panel:
                     view = gr.Radio([RESTORED], value=RESTORED, show_label=False, label="View",
                                     container=False, elem_classes="views")
@@ -309,6 +315,12 @@ def build_ui(all_runs=False):
                     with gr.Row(elem_classes="under"):
                         note = gr.HTML(padding=False)
                         info = gr.HTML(padding=False)
+                if CASES:
+                    gallery = gr.Gallery(
+                        [(str(c["smoky"]), f"Case {i}") for i, c in enumerate(CASES, 1)],
+                        label="Test cases", show_label=False, columns=len(CASES), height="auto",
+                        allow_preview=False, buttons=[], interactive=False, object_fit="cover",
+                        elem_classes="cases")
 
         with gr.Tab("Video"):
             with gr.Row():
@@ -333,6 +345,9 @@ def build_ui(all_runs=False):
         view.input(switch_view, [result, view], [slider, note], show_progress="hidden")
         gr.on([smoky.input, smoky.clear, ref.input, ref.clear],
               lambda v: show_result(None, v), view, image_out, show_progress="hidden")
+        if CASES:
+            gallery.select(pick_case, None, [smoky, ref], show_progress="hidden").success(
+                run_image, image_in, image_out, show_progress_on=slider)
     return ui
 
 
@@ -341,4 +356,4 @@ if __name__ == "__main__":
     parser.add_argument("--all-runs", action="store_true", help="list every training run")
     args = parser.parse_args()
     build_ui(args.all_runs).launch(
-        server_name="127.0.0.1")
+        server_name="127.0.0.1", allowed_paths=[str(CASES_DIR)])
