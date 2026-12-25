@@ -458,10 +458,9 @@ def build_ui(all_runs=False):
             with gr.Column(scale=0, min_width=300, elem_classes="inputs"):
                 clip = gr.File(label="CCTV clip", file_types=["video"], height=120,
                                elem_classes=["field", "clip"])
-                vref = gr.Image(label="Clean reference (optional)", height=190, buttons=[],
+                vref = gr.Image(label="Clean reference (optional)", height=165, buttons=[],
                                 sources=["upload"], visible=start_needs_ref,
-                                placeholder="Without one, the first frames are used, so the clip "
-                                            "should start before the smoke",
+                                placeholder="Only needed if the clip starts smoky",
                                 elem_classes="field")
                 vgo = gr.Button("Remove smoke", variant="primary")
                 cancel = gr.Button("Cancel", visible=False)
@@ -471,7 +470,7 @@ def build_ui(all_runs=False):
                     max_frames = gr.Number(300, precision=0, minimum=1, label="Frames to process")
                     n_ref = gr.Number(15, precision=0, minimum=1,
                                       label="Frames used to build a reference")
-                auto_ref = gr.Image(label="Reference built from the clip", height=190, buttons=[],
+                auto_ref = gr.Image(label="Reference built from the clip", height=130, buttons=[],
                                     interactive=False, visible=False, elem_classes="field")
             with gr.Column(elem_classes="stage"):
                 vresult = gr.State()
