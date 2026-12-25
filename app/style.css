@@ -22,6 +22,8 @@ button[role="tab"].selected { color: var(--body-text-color) !important; font-wei
   position: static; border: 0; padding: 8px 12px; font-weight: 600; width: 100%;
 }
 .field > label[data-testid="block-label"] > span { display: none; }
+/* Gradio sizes the picture for the whole box, so without this its bottom edge is cut off */
+.field > .image-container { flex: 1 1 0; min-height: 0; }
 
 /* gr.File has no placeholder option, so reword its drop zone to match the image ones */
 .clip button .wrap { font-size: 0; min-height: 0; }
